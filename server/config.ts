@@ -13,6 +13,8 @@ export interface AppConfig {
   paystackSecretKey: string | null;
   resendApiKey: string | null;
   emailFrom: string;
+  /** Where replies to our emails go, such as a support inbox. */
+  emailReplyTo: string | null;
   blobToken: string | null;
   /** Read-write token for a private Blob store, used for premium video and documents. */
   blobPrivateToken: string | null;
@@ -62,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     paystackSecretKey: clean(env.PAYSTACK_SECRET_KEY),
     resendApiKey: clean(env.RESEND_API_KEY),
     emailFrom: clean(env.EMAIL_FROM) ?? 'MMS PLUS <no-reply@mmsplus.online>',
+    emailReplyTo: clean(env.EMAIL_REPLY_TO),
     blobToken: clean(env.BLOB_READ_WRITE_TOKEN),
     blobPrivateToken: clean(env.BLOB_PRIVATE_READ_WRITE_TOKEN),
     blobPrivateStoreId: clean(env.BLOB_PRIVATE_STORE_ID),

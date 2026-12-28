@@ -19,6 +19,7 @@ import type { Queryable } from '../db/index.ts';
 import { isUniqueViolation } from '../db/index.ts';
 import { HttpError, clientIp, hashIp, makeId, makeRef, parse, randomToken, sha256 } from '../http.ts';
 import { rateLimit, recordFraudSignals } from '../services/guards.ts';
+import { emailStaff, emailUser, lagosTime } from '../services/mailer.ts';
 import { getSettings } from '../services/settings.ts';
 import { ensureWallet, getWalletSummary, grantPromoCredits } from '../services/wallet.ts';
 
@@ -95,11 +96,12 @@ async function consumeEmailToken(q: Queryable, token: string, purpose: 'verify_e
   return row.user_id;
 }
 
-export async function sendVerificationEmail(ctx: AppContext, user: { id: string; name: string; email: string }) {
+export async function sendVerificationEmail(ctx: AppContext, user: { id: string; name: string; email: string; role?: UserRole }) {
   const token = await issueEmailToken(ctx.db, user.id, 'verify_email');
   await ctx.email.send(user.email, {
     template: 'verify_email',
     name: user.name,
+    role: user.role,
     link: `${ctx.config.appUrl}/verify-email?token=${encodeURIComponent(token)}`,
   });
 }
@@ -156,6 +158,7 @@ export function createAuthRouter(ctx: AppContext): Router {
 
     const passHash = await hashPassword(body.password);
     let user: UserRow;
+    let fraudFlags = 0;
     try {
       user = await ctx.db.tx(async (q) => {
         const settings = await getSettings(q);
@@ -179,7 +182,7 @@ export function createAuthRouter(ctx: AppContext): Router {
               reference: makeRef('MMS-REFL'),
             });
           }
-          await recordFraudSignals(q, userId, referrer.referral_code, {
+          fraudFlags = await recordFraudSignals(q, userId, referrer.referral_code, {
             referralFromSameNetwork: Boolean(referrer.signup_ip_hash && referrer.signup_ip_hash === ipHash),
           });
         }
@@ -191,6 +194,27 @@ export function createAuthRouter(ctx: AppContext): Router {
     }
 
     await sendVerificationEmail(ctx, user);
+    if (role === 'creator' || role === 'publisher') {
+      await emailStaff(ctx, 'moderation', {
+        kind: 'new_writer',
+        title: `New ${role}: ${user.name}`,
+        summary: `${user.name} just joined MMS PLUS as a ${role}. Their first stories will come through the review queue.`,
+        details: [
+          ['Name', user.name],
+          ['Account type', role],
+        ],
+        link: '/admin?tab=users',
+      });
+    }
+    if (fraudFlags > 0) {
+      await emailStaff(ctx, 'finance', {
+        kind: 'fraud',
+        title: 'Referral sign-up flagged',
+        summary: `a new account that used a referral code tripped ${fraudFlags} fraud check${fraudFlags === 1 ? '' : 's'}.`,
+        details: [['New account', user.name], ['Referral code', refCode]],
+        link: '/admin?tab=fraud',
+      });
+    }
     res.status(201).json(await startSession(res, user));
   });
 
@@ -234,7 +258,9 @@ export function createAuthRouter(ctx: AppContext): Router {
   router.post('/verify-email', async (req, res) => {
     const { token } = parse(z.object({ token: z.string().min(10).max(200) }), req.body);
     const userId = await consumeEmailToken(ctx.db, token, 'verify_email');
-    await ctx.db.query('UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1', [userId]);
+    // Only the first confirmation sends the welcome email.
+    const firstTime = await ctx.db.run('UPDATE users SET email_verified_at = now() WHERE id = $1 AND email_verified_at IS NULL', [userId]);
+    if (firstTime) await emailUser(ctx, userId, (u) => ({ template: 'welcome', name: u.name, role: u.role as UserRole }));
     res.json({ ok: true });
   });
 
@@ -270,7 +296,7 @@ export function createAuthRouter(ctx: AppContext): Router {
   router.post('/reset-password', async (req, res) => {
     const body = parse(z.object({ token: z.string().min(10).max(200), password }), req.body);
     const passHash = await hashPassword(body.password);
-    await ctx.db.tx(async (q) => {
+    const userId = await ctx.db.tx(async (q) => {
       const userId = await consumeEmailToken(q, body.token, 'reset_password');
       // Changing the password signs out every existing session; proving inbox access verifies the email.
       await q.query(
@@ -278,7 +304,9 @@ export function createAuthRouter(ctx: AppContext): Router {
            email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $2`,
         [passHash, userId]
       );
+      return userId;
     });
+    await emailUser(ctx, userId, (u) => ({ template: 'password_changed', name: u.name, when: lagosTime(), method: 'reset' }));
     clearSessionCookie(res, secure);
     res.json({ ok: true, message: 'Password updated. Please sign in with your new password.' });
   });
@@ -293,6 +321,7 @@ export function createAuthRouter(ctx: AppContext): Router {
       'UPDATE users SET password_hash = $1, session_version = session_version + 1 WHERE id = $2 RETURNING *',
       [await hashPassword(body.newPassword), user.id]
     ))!;
+    await emailUser(ctx, user.id, (u) => ({ template: 'password_changed', name: u.name, when: lagosTime(), method: 'change' }));
     // Keep this device signed in with a fresh session; others are signed out.
     res.json(await startSession(res, updated));
   });

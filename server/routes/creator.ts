@@ -9,6 +9,7 @@ import type { AppContext } from '../context.ts';
 import { HttpError, makeId, naira, parse } from '../http.ts';
 import { getCreatorBalance, requestWithdrawal, toWithdrawalDto, WITHDRAWAL_SELECT } from '../services/payouts.ts';
 import { rateLimit } from '../services/guards.ts';
+import { announceStory, emailStaff, emailUser } from '../services/mailer.ts';
 import { creditCost, getSettings } from '../services/settings.ts';
 import type { ArticleRow } from '../services/wallet.ts';
 import { hostedEmbedUrl } from '../services/articles.ts';
@@ -314,6 +315,32 @@ export function createCreatorRouter(ctx: AppContext): Router {
     return !settings.requireArticleReview || role === 'admin' ? 'published' : 'pending_review';
   };
 
+  /** Emails that follow a submission: the writer's receipt and the editors' queue alert, or the followers' announcement. */
+  const afterSubmit = async (user: NonNullable<AuthedRequest['authUser']>, articleId: string, title: string, category: string, status: string, firstPublish: boolean) => {
+    if (status === 'pending_review') {
+      await emailUser(ctx, user.id, (u) => ({ template: 'story_submitted', name: u.name, title, link: '/studio' }));
+      const queued = (await ctx.db.one<{ n: number }>("SELECT count(*)::int AS n FROM articles WHERE status = 'pending_review'"))?.n ?? 1;
+      await emailStaff(
+        ctx,
+        'moderation',
+        {
+          kind: 'review',
+          title: `Ready for review: ${title}`,
+          summary: `${user.name} submitted a story. ${queued === 1 ? 'It is the only story' : `There are ${queued} stories`} waiting in the review queue.`,
+          details: [
+            ['Story', title],
+            ['Writer', user.name],
+            ['Category', category],
+          ],
+          link: '/admin?tab=review',
+        },
+        { exclude: user.id }
+      );
+    } else if (status === 'published' && firstPublish) {
+      await announceStory(ctx, articleId);
+    }
+  };
+
   router.post('/creator/articles', publishers, async (req: AuthedRequest, res) => {
     const user = req.authUser!;
     const body = parse(articleBody, req.body);
@@ -337,6 +364,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
         body.fullContent, body.coverImageUrl || null, status, ...mediaColumns(body)]
     );
     if (status === 'published') await publishMedia(ctx.db, id);
+    if (body.action === 'submit') await afterSubmit(user, id, body.title, body.category, status, true);
     res.status(201).json({ articleId: id, slug, status });
   });
 
@@ -373,6 +401,10 @@ export function createCreatorRouter(ctx: AppContext): Router {
         body.coverImageUrl || null, status, existing.id, ...mediaColumns(body)]
     );
     if (status === 'published') await publishMedia(ctx.db, existing.id);
+    // Only a real change of state emails anyone; saving a story already in the queue stays quiet.
+    if (body.action === 'submit' && status !== existing.status) {
+      await afterSubmit(user, existing.id, body.title, body.category, status, !existing.published_at);
+    }
     res.json({ articleId: existing.id, slug: existing.slug, status });
   });
 
@@ -442,6 +474,29 @@ export function createCreatorRouter(ctx: AppContext): Router {
       bankName: body.bankName,
       accountNumber: body.accountNumber,
       accountName: body.accountName,
+    });
+    const settings = await getSettings(ctx.db);
+    const amount = `₦${body.amountNaira.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
+    const thursday = formatShortDate(getNextThursdayDate(ctx.now()));
+    const payoutDay = result.status === 'pending' ? `today, ${thursday}` : thursday;
+    await emailUser(ctx, req.authUser!.id, (u) => ({
+      template: 'withdrawal_requested',
+      name: u.name,
+      amount,
+      bank: `${body.bankName} ••••${body.accountNumber.slice(-4)}`,
+      payoutDay,
+      reference: result.withdrawalRef,
+    }));
+    await emailStaff(ctx, 'finance', {
+      kind: 'withdrawal',
+      title: `Withdrawal requested: ${amount}`,
+      summary: `${req.authUser!.name} asked to withdraw ${amount}. ${settings.autoPayoutsEnabled ? 'It will go out in the Thursday payout run.' : 'It needs approval before the Thursday payout run.'}`,
+      details: [
+        ['Reference', result.withdrawalRef],
+        ['Amount', amount],
+        ['Account', `${result.accountName} · ${body.bankName}`],
+      ],
+      link: '/admin?tab=payouts',
     });
     res.status(201).json(result);
   });

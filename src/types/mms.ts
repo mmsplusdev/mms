@@ -11,6 +11,67 @@ export interface NotificationPrefs {
   campaignUpdates: boolean;
   /** Marketing consent: news about MMS PLUS by email. Off unless the reader opts in. */
   productNews: boolean;
+  /** Email channel. Security, receipt, payout and decision emails ignore these and always arrive. */
+  emailWallet: boolean;
+  emailUnlocks: boolean;
+  emailFollowing: boolean;
+  emailWriterActivity: boolean;
+  emailCampaigns: boolean;
+  emailStaff: boolean;
+  /** The "unsubscribe from all" switch: pauses every optional email at once. */
+  emailOptionalOff: boolean;
+}
+
+/** One optional email category as shown on the email preferences page. */
+export interface EmailCategoryState {
+  id: string;
+  label: string;
+  hint: string;
+  enabled: boolean;
+}
+
+/** The email preferences page, reached from a signed link in an email or from the account page. */
+export interface EmailPreferencesView {
+  name: string;
+  /** Partly hidden, so a forwarded email does not reveal the full address. */
+  email: string;
+  /** The optional category the link came from, when there is one. */
+  category: string | null;
+  categoryLabel: string | null;
+  /** Every optional email paused. */
+  paused: boolean;
+  categories: EmailCategoryState[];
+  /** Kinds of email that always send. */
+  required: Array<{ label: string; hint: string }>;
+}
+
+export interface EmailTemplateInfo {
+  id: string;
+  label: string;
+  audience: string;
+  when: string;
+  subject: string;
+  category: string;
+  optional: boolean;
+}
+
+export interface EmailLogRow {
+  id: string;
+  to: string;
+  template: string;
+  subject: string;
+  status: 'sent' | 'logged' | 'failed' | 'skipped';
+  error: string | null;
+  createdAt: string;
+}
+
+export interface AdminEmailsData {
+  configured: boolean;
+  from: string;
+  replyTo: string | null;
+  last24h: Partial<Record<EmailLogRow['status'], number>>;
+  templates: EmailTemplateInfo[];
+  log: EmailLogRow[];
 }
 
 export type ArticleCategory =
@@ -433,6 +494,9 @@ export interface RefundRequestRecord {
   resolvedAt: string | null;
 }
 
+export type SocialNetwork = 'x' | 'linkedin' | 'facebook' | 'instagram' | 'youtube' | 'whatsapp';
+export type SocialLinks = Partial<Record<SocialNetwork, string>>;
+
 export interface AdminSettings {
   creditValueNaira: number;
   categoryCredits: Record<ArticleCategory, number>;
@@ -452,6 +516,8 @@ export interface AdminSettings {
   adFrequencyCap: number;
   maxVideoMb: number;
   maxDocumentMb: number;
+  socialLinks: SocialLinks;
+  emailFooterAddress: string;
 }
 
 export interface AdminOverviewData {

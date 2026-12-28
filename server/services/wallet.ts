@@ -3,6 +3,8 @@ import type { ArticleCategory, WalletSummary } from '../../src/types/mms.ts';
 import type { Db, Queryable } from '../db/index.ts';
 import { isUniqueViolation } from '../db/index.ts';
 import { HttpError, makeId, makeRef, naira } from '../http.ts';
+import type { AppContext } from '../context.ts';
+import { emailUser, lagosDate } from './mailer.ts';
 import { notify } from './notify.ts';
 import { creditCost, getSettings, type Settings } from './settings.ts';
 
@@ -190,7 +192,7 @@ export interface PaymentRow {
 
 export interface GrantResult {
   alreadyVerified: boolean;
-  referralRewarded?: { referrerName: string; bonusCredits: number };
+  referralRewarded?: { referrerName: string; referrerUserId: string; bonusCredits: number };
 }
 
 /**
@@ -264,7 +266,7 @@ export async function grantVerifiedPayment(
       "UPDATE referrals SET status = 'rewarded', referrer_bonus_credits = $1, rewarded_at = now() WHERE id = $2",
       [bonus, pendingReferral.id]
     );
-    referralRewarded = { referrerName: pendingReferral.referrer_name, bonusCredits: bonus };
+    referralRewarded = { referrerName: pendingReferral.referrer_name, referrerUserId: pendingReferral.referrer_user_id, bonusCredits: bonus };
   }
 
   return { alreadyVerified: false, referralRewarded };
@@ -510,7 +512,8 @@ export async function expirePromoCredits(db: Db): Promise<{ users: number; credi
 }
 
 /** Tells readers a week ahead when bonus credits are about to expire (daily job; once per lot). */
-export async function remindExpiringPromoCredits(db: Db): Promise<number> {
+export async function remindExpiringPromoCredits(ctx: AppContext): Promise<number> {
+  const db = ctx.db;
   const due = await db.query<{ user_id: string; credits: number; expires_at: string }>(
     `UPDATE promo_credit_lots SET reminded_at = now()
      WHERE remaining > 0 AND expires_at IS NOT NULL AND expires_at <= now() + interval '7 days' AND expires_at > now()
@@ -528,6 +531,7 @@ export async function remindExpiringPromoCredits(db: Db): Promise<number> {
       body: `Use them by ${new Date(v.expiresAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'long' })}. Purchased credits never expire.`,
       link: '/',
     });
+    await emailUser(ctx, userId, (u) => ({ template: 'bonus_expiring', name: u.name, credits: v.credits, expiresOn: lagosDate(new Date(v.expiresAt)) }));
   }
   return byUser.size;
 }

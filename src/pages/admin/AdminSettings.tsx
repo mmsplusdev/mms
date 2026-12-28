@@ -2,7 +2,16 @@ import { useState } from 'react';
 import { Badge, Button, Card, Field, Input, Table } from '../../components/ui.tsx';
 import { api } from '../../lib/api.ts';
 import { naira } from '../../lib/format.ts';
-import { ARTICLE_CATEGORIES, type AdminOverviewData, type AdminSettings, type ArticleCategory } from '../../types/mms.ts';
+import { ARTICLE_CATEGORIES, type AdminOverviewData, type AdminSettings, type ArticleCategory, type SocialNetwork } from '../../types/mms.ts';
+
+const SOCIAL_FIELDS: Array<{ id: SocialNetwork; label: string; placeholder: string }> = [
+  { id: 'x', label: 'X (Twitter)', placeholder: 'https://x.com/mmsplus' },
+  { id: 'linkedin', label: 'LinkedIn', placeholder: 'https://www.linkedin.com/company/mmsplus' },
+  { id: 'facebook', label: 'Facebook', placeholder: 'https://www.facebook.com/mmsplus' },
+  { id: 'instagram', label: 'Instagram', placeholder: 'https://www.instagram.com/mmsplus' },
+  { id: 'youtube', label: 'YouTube', placeholder: 'https://www.youtube.com/@mmsplus' },
+  { id: 'whatsapp', label: 'WhatsApp channel', placeholder: 'https://whatsapp.com/channel/…' },
+];
 import { useAdminAction } from './shared.tsx';
 
 export function SettingsTab({ data, onChange }: { data: AdminOverviewData; onChange: () => unknown }) {
@@ -33,6 +42,8 @@ export function SettingsTab({ data, onChange }: { data: AdminOverviewData; onCha
           adFrequencyCap: s.adFrequencyCap,
           maxVideoMb: s.maxVideoMb,
           maxDocumentMb: s.maxDocumentMb,
+          socialLinks: Object.fromEntries(SOCIAL_FIELDS.map((f) => [f.id, (s.socialLinks[f.id] ?? '').trim()])),
+          emailFooterAddress: s.emailFooterAddress.trim(),
         }),
       'Settings saved.'
     );
@@ -129,6 +140,31 @@ export function SettingsTab({ data, onChange }: { data: AdminOverviewData; onCha
           </Field>
           <Field label="Largest PDF report (MB)">
             {(id) => <Input id={id} type="number" min={1} max={500} value={s.maxDocumentMb} onChange={(e) => set('maxDocumentMb', num(e.target.value))} />}
+          </Field>
+        </div>
+      </Card>
+      <Card className="p-5">
+        <h2 className="font-sans text-[15px] font-semibold text-ink mb-1">Social links and email footer</h2>
+        <p className="text-[13px] text-ink-3 mb-4">
+          Icons appear at the foot of every email for the networks you fill in. Leave a box empty to hide that icon. Links must start with https://.
+        </p>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {SOCIAL_FIELDS.map((f) => (
+            <Field key={f.id} label={f.label}>
+              {(id) => (
+                <Input
+                  id={id}
+                  type="url"
+                  inputMode="url"
+                  placeholder={f.placeholder}
+                  value={s.socialLinks[f.id] ?? ''}
+                  onChange={(e) => set('socialLinks', { ...s.socialLinks, [f.id]: e.target.value })}
+                />
+              )}
+            </Field>
+          ))}
+          <Field label="Postal address in emails" hint="Shown in the email footer. Bulk email rules expect a real address.">
+            {(id) => <Input id={id} maxLength={160} value={s.emailFooterAddress} onChange={(e) => set('emailFooterAddress', e.target.value)} placeholder="Lagos, Nigeria" />}
           </Field>
         </div>
       </Card>

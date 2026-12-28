@@ -33,6 +33,13 @@ export const DEFAULT_PREFS: NotificationPrefs = {
   followedCreators: true,
   campaignUpdates: true,
   productNews: false,
+  emailWallet: true,
+  emailUnlocks: true,
+  emailFollowing: true,
+  emailWriterActivity: true,
+  emailCampaigns: true,
+  emailStaff: true,
+  emailOptionalOff: false,
 };
 
 /** Optional kinds and the preference that controls them. */

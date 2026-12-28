@@ -573,7 +573,7 @@ function WritersBand() {
   const exampleCredits = settings?.categoryCredits['Research/business intelligence'] ?? 20;
   const gross = exampleCredits * (settings?.creditValueNaira ?? 10);
   return (
-    <section className="grain relative overflow-hidden bg-midnight text-paper -mb-16">
+    <section id="write" className="scroll-mt-16 grain relative overflow-hidden bg-midnight text-paper -mb-16">
       <div className="absolute inset-0 bg-chart-grid opacity-50 [mask-image:radial-gradient(ellipse_at_right,black,transparent_70%)]" aria-hidden="true" />
       <div className="relative max-w-page mx-auto px-5 sm:px-8 py-20 grid lg:grid-cols-12 gap-10 items-center">
         <div className="lg:col-span-7">

@@ -27,6 +27,7 @@ import {
   toLedgerDto,
 } from '../services/campaigns.ts';
 import { rateLimit } from '../services/guards.ts';
+import { emailStaff, emailUser, lagosDate } from '../services/mailer.ts';
 import { notify } from '../services/notify.ts';
 import { hasPermission } from '../services/roles.ts';
 import { getSettings } from '../services/settings.ts';
@@ -111,6 +112,18 @@ export function createCampaignsRouter(ctx: AppContext): Router {
       await q.query("INSERT INTO user_roles (user_id, role) VALUES ($1, 'advertiser') ON CONFLICT DO NOTHING", [user.id]);
     });
     const { account } = await accountFor(ctx.db, id, user.id);
+    await emailStaff(ctx, 'moderation', {
+      kind: 'advertiser',
+      title: `Business to verify: ${body.businessName}`,
+      summary: `${user.name} opened a business ad account. It needs verifying before its ads can run.`,
+      details: [
+        ['Business', body.businessName],
+        ['Category', body.category || 'Not given'],
+        ...(body.website ? ([['Website', body.website]] as Array<[string, string]>) : []),
+        ...(body.registrationNumber ? ([['CAC number', body.registrationNumber]] as Array<[string, string]>) : []),
+      ],
+      link: '/admin?tab=advertisers',
+    });
     res.status(201).json({ account: toAccountDto(account, 'owner') });
   });
 
@@ -158,6 +171,13 @@ export function createCampaignsRouter(ctx: AppContext): Router {
       [account.id, member.id, body.role]
     );
     await ctx.db.query("INSERT INTO user_roles (user_id, role) VALUES ($1, 'advertiser') ON CONFLICT DO NOTHING", [member.id]);
+    await emailUser(ctx, member.id, (u) => ({
+      template: 'ad_account_invite',
+      name: u.name,
+      accountName: account.business_name || 'a business account',
+      inviter: req.authUser!.name,
+      role: body.role,
+    }));
     res.status(201).json({ ok: true });
   });
 
@@ -466,6 +486,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
       return;
     }
     await ctx.db.tx((q) => allocateAndSubmit(q, c.id, req.authUser!.id));
+    await campaignSubmittedEmails(ctx, c.id, req.authUser!.id);
     const [campaign] = await loadCampaignDtos(ctx.db, [(await ctx.db.one<CampaignRow>('SELECT * FROM campaigns WHERE id = $1', [c.id]))!]);
     res.json({ campaign });
   });
@@ -560,7 +581,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
       viewerKey: key,
       viewerUserId: req.authUser?.id ?? null,
       excludeArticleId: q.articleId,
-    });
+    }, ctx);
     if (!c) {
       res.json({ slot: null });
       return;
@@ -627,6 +648,33 @@ export function createCampaignsRouter(ctx: AppContext): Router {
  * account balance and, if it paid for a campaign, the budget is allocated and the
  * campaign goes to review. Safe to call from both the callback and the webhook.
  */
+/** The advertiser's receipt for a submission and the editors' review alert. */
+async function campaignSubmittedEmails(ctx: AppContext, campaignId: string, userId: string) {
+  const c = await ctx.db.one<{ name: string; kind: string; format: string; budget_kobo: number | string; business_name: string }>(
+    'SELECT c.name, c.kind, c.format, c.budget_kobo, a.business_name FROM campaigns c JOIN ad_accounts a ON a.id = c.account_id WHERE c.id = $1',
+    [campaignId]
+  );
+  if (!c) return;
+  const promotion = c.kind === 'promotion';
+  await emailUser(ctx, userId, (u) => ({ template: 'campaign_submitted', name: u.name, campaign: c.name, link: promotion ? '/studio' : `/ads/campaigns/${campaignId}` }));
+  await emailStaff(
+    ctx,
+    'moderation',
+    {
+      kind: 'campaign',
+      title: `${promotion ? 'Promotion' : 'Ad'} to review: ${c.name}`,
+      summary: `${promotion ? 'A writer wants to promote a story' : `${c.business_name || 'An advertiser'} submitted an ad`}. It is paid for and waiting for review.`,
+      details: [
+        ['Campaign', c.name],
+        ['Format', c.format.replace(/_/g, ' ')],
+        ['Budget', `₦${naira(Number(c.budget_kobo)).toLocaleString('en-NG')}`],
+      ],
+      link: promotion ? '/admin?tab=promotions' : '/admin?tab=ads',
+    },
+    { exclude: userId }
+  );
+}
+
 export async function settleCampaignPayment(ctx: AppContext, reference: string, expectUserId?: string) {
   const p = await ctx.db.one<{ id: string; user_id: string; status: string; amount_kobo: number | string; account_id: string; campaign_id: string | null }>(
     'SELECT * FROM campaign_payments WHERE payment_ref = $1',
@@ -638,6 +686,8 @@ export async function settleCampaignPayment(ctx: AppContext, reference: string, 
     if (!member) throw new HttpError(403, 'This payment belongs to another account.');
   }
   const gateway = p.status === 'verified' ? null : await ctx.paystack.verifyTransaction(reference);
+  let justPaid = false;
+  let submitted = false;
   const status = await ctx.db.tx(async (q) => {
     const row = (await q.one<typeof p & { campaign_id: string | null }>('SELECT * FROM campaign_payments WHERE id = $1 FOR UPDATE', [p.id]))!;
     if (row.status === 'verified' || !gateway) return 'verified' as const;
@@ -661,11 +711,13 @@ export async function settleCampaignPayment(ctx: AppContext, reference: string, 
         description: `Payment received (${gateway.channel ?? 'Paystack'})`,
         actorId: row.user_id,
       });
+      justPaid = true;
       if (row.campaign_id) {
         const c = await q.one<{ status: string; budget_kobo: number | string; allocated_kobo: number | string }>('SELECT status, budget_kobo, allocated_kobo FROM campaigns WHERE id = $1', [row.campaign_id]);
         const bal = await q.one<{ balance_kobo: number | string }>('SELECT balance_kobo FROM ad_accounts WHERE id = $1', [row.account_id]);
         if (c && ['draft', 'awaiting_payment'].includes(c.status) && Number(bal!.balance_kobo) >= Number(c.budget_kobo) - Number(c.allocated_kobo)) {
           await allocateAndSubmit(q, row.campaign_id, row.user_id);
+          submitted = true;
           await notify(q, row.user_id, 'campaign_status', {
             title: 'Payment received. Your campaign is in review.',
             body: 'An editor checks every campaign before it runs. We will tell you when it is approved.',
@@ -687,6 +739,23 @@ export async function settleCampaignPayment(ctx: AppContext, reference: string, 
     'SELECT campaign_id, account_id, amount_kobo FROM campaign_payments WHERE id = $1',
     [p.id]
   ))!;
+  if (justPaid) {
+    const acct = await ctx.db.one<{ kind: string; business_name: string; balance_kobo: number | string }>('SELECT kind, business_name, balance_kobo FROM ad_accounts WHERE id = $1', [
+      fresh.account_id,
+    ]);
+    const amount = `₦${naira(Number(fresh.amount_kobo)).toLocaleString('en-NG')}`;
+    await emailUser(ctx, p.user_id, (u) => ({
+      template: 'ad_topup_receipt',
+      name: u.name,
+      accountName: acct?.kind === 'business' ? acct.business_name : 'Story promotions',
+      promotion: acct?.kind !== 'business',
+      amount,
+      reference,
+      balance: acct ? `₦${naira(Number(acct.balance_kobo)).toLocaleString('en-NG')}` : undefined,
+      date: lagosDate(new Date()),
+    }));
+  }
+  if (submitted && fresh.campaign_id) await campaignSubmittedEmails(ctx, fresh.campaign_id, p.user_id);
   return {
     status,
     message:

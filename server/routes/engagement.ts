@@ -16,6 +16,7 @@ import type { AppContext } from '../context.ts';
 import { HttpError, clientIp, makeId, makeRef, parse, sha256 } from '../http.ts';
 import { loadViewerState, SUMMARY_COLUMNS, toSummary } from '../services/articles.ts';
 import { rateLimit } from '../services/guards.ts';
+import { emailStaff, emailUser, targetTitle } from '../services/mailer.ts';
 import { readPrefs } from '../services/notify.ts';
 import { getSettings } from '../services/settings.ts';
 import type { ArticleRow } from '../services/wallet.ts';
@@ -132,7 +133,18 @@ export function createEngagementRouter(ctx: AppContext): Router {
     );
     if (!creator) throw new HttpError(404, 'Creator not found.');
     await rateLimit(ctx.db, `follow:${req.authUser!.id}`, 60, 60 * 60);
-    await ctx.db.query('INSERT INTO follows (follower_id, creator_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.authUser!.id, creatorId]);
+    const added = await ctx.db.run('INSERT INTO follows (follower_id, creator_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.authUser!.id, creatorId]);
+    if (added) {
+      // One email per follower a day at most, so unfollowing and following again cannot flood the writer.
+      const fresh = await rateLimit(ctx.db, `follow-email:${req.authUser!.id}:${creatorId}`, 1, 24 * 60 * 60).then(
+        () => true,
+        () => false
+      );
+      if (fresh) {
+        const total = (await ctx.db.one<{ n: number }>('SELECT count(*)::int AS n FROM follows WHERE creator_id = $1', [creatorId]))?.n ?? 1;
+        await emailUser(ctx, creatorId, (u) => ({ template: 'new_follower', name: u.name, followerName: req.authUser!.name, total }));
+      }
+    }
     res.json({ following: true });
   });
 
@@ -243,6 +255,18 @@ export function createEngagementRouter(ctx: AppContext): Router {
         body.claimantEmail || req.authUser?.email || null,
       ]
     );
+    const what = await targetTitle(ctx, body.targetType, targetId);
+    await emailStaff(ctx, 'moderation', {
+      kind: 'report',
+      title: body.reason === 'copyright' ? 'Copyright claim filed' : 'New content report',
+      summary: `${req.authUser?.name ?? body.claimantName ?? 'A visitor'} reported ${body.targetType === 'comment' ? 'a comment' : `“${what}”`}.`,
+      details: [
+        ['Reason', body.reason.replace(/_/g, ' ')],
+        ['About', body.targetType === 'comment' ? 'A comment' : what],
+        ...(body.details ? ([['Details', body.details.length > 200 ? `${body.details.slice(0, 197)}…` : body.details]] as Array<[string, string]>) : []),
+      ],
+      link: '/admin?tab=flags',
+    });
     res.status(201).json({ ok: true, message: 'Thank you. An editor will review your report.' });
   });
 
@@ -288,6 +312,13 @@ export function createEngagementRouter(ctx: AppContext): Router {
         followedCreators: z.boolean().optional(),
         campaignUpdates: z.boolean().optional(),
         productNews: z.boolean().optional(),
+        emailWallet: z.boolean().optional(),
+        emailUnlocks: z.boolean().optional(),
+        emailFollowing: z.boolean().optional(),
+        emailWriterActivity: z.boolean().optional(),
+        emailCampaigns: z.boolean().optional(),
+        emailStaff: z.boolean().optional(),
+        emailOptionalOff: z.boolean().optional(),
       }),
       req.body
     );
@@ -358,6 +389,18 @@ export function createEngagementRouter(ctx: AppContext): Router {
         body.message,
       ]);
     });
+    await emailUser(ctx, req.authUser!.id, (u) => ({ template: 'support_received', name: u.name, subject: body.subject, reference: ref, link: `/support/${id}` }));
+    await emailStaff(ctx, 'support', {
+      kind: 'support',
+      title: `New ticket: ${body.subject}`,
+      summary: `${req.authUser!.name} opened a ${body.category.replace(/_/g, ' ')} ticket.`,
+      details: [
+        ['Ticket', ref],
+        ['Category', body.category.replace(/_/g, ' ')],
+        ['Message', body.message.length > 240 ? `${body.message.slice(0, 237)}…` : body.message],
+      ],
+      link: '/admin?tab=support',
+    });
     res.status(201).json({ ticketId: id, ref });
   });
 
@@ -394,6 +437,16 @@ export function createEngagementRouter(ctx: AppContext): Router {
     ]);
     // A reply from the reader reopens a resolved or waiting ticket.
     await ctx.db.query("UPDATE support_tickets SET status = 'open', updated_at = now() WHERE id = $1", [ticket.id]);
+    await emailStaff(ctx, 'support', {
+      kind: 'support',
+      title: `Reply on ticket: ${ticket.subject}`,
+      summary: `${req.authUser!.name} replied to their support ticket.`,
+      details: [
+        ['Ticket', ticket.ref],
+        ['Message', body.length > 240 ? `${body.slice(0, 237)}…` : body],
+      ],
+      link: '/admin?tab=support',
+    });
     res.status(201).json({ ticket: await loadTicket(ticket.id, req.authUser!.id) });
   });
 
@@ -467,6 +520,24 @@ export function createEngagementRouter(ctx: AppContext): Router {
     } catch {
       throw new HttpError(409, 'An appeal for this is already open.');
     }
+    const appealed = await targetTitle(ctx, body.targetType, body.targetId);
+    await emailUser(ctx, userId, (u) => ({ template: 'appeal_received', name: u.name, targetTitle: appealed }));
+    await emailStaff(
+      ctx,
+      'moderation',
+      {
+        kind: 'appeal',
+        title: `New appeal: ${appealed}`,
+        summary: `${req.authUser!.name} appealed a decision. It needs an editor who did not make the original call.`,
+        details: [
+          ['About', appealed],
+          ['Type', body.targetType.replace(/_/g, ' ')],
+          ['Message', body.message.length > 240 ? `${body.message.slice(0, 237)}…` : body.message],
+        ],
+        link: '/admin?tab=appeals',
+      },
+      { exclude: userId }
+    );
     res.status(201).json({ ok: true, message: 'Appeal sent. An editor who did not make the original decision will review it.' });
   });
 
@@ -527,6 +598,14 @@ export function createEngagementRouter(ctx: AppContext): Router {
     } catch {
       throw new HttpError(409, 'You already have a deletion request open.');
     }
+    await emailUser(ctx, req.authUser!.id, (u) => ({ template: 'privacy_request', name: u.name, status: 'received' }));
+    await emailStaff(ctx, 'admin', {
+      kind: 'privacy',
+      title: 'Account deletion requested',
+      summary: `${req.authUser!.name} asked us to delete their account and personal data. Check for unpaid earnings or open disputes first.`,
+      details: [['Account', req.authUser!.name], ...(reason ? ([['Reason', reason.slice(0, 240)]] as Array<[string, string]>) : [])],
+      link: '/admin?tab=privacy',
+    });
     res.status(201).json({ ok: true, message: 'We have your request. We will confirm by email once your account is deleted, within 30 days.' });
   });
 

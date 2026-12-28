@@ -11,6 +11,7 @@ import { createArticlesRouter } from './routes/articles.ts';
 import { createAuthRouter } from './routes/auth.ts';
 import { createCreatorRouter } from './routes/creator.ts';
 import { createCronRouter } from './routes/cron.ts';
+import { createEmailRouter, oneClickUnsubscribe } from './routes/email.ts';
 import { createPaymentsRouter, paystackWebhookHandler } from './routes/payments.ts';
 import { createPublicRouter } from './routes/public.ts';
 import { createSeoRouter, type TemplateLoader } from './routes/seo.ts';
@@ -44,6 +45,9 @@ export function createApp(ctx: AppContext, opts: AppOptions = {}): Express {
   // The webhook needs the raw bytes to check Paystack's signature, so it is mounted before the JSON parser.
   app.post('/api/webhooks/paystack', express.raw({ type: '*/*', limit: '1mb' }), paystackWebhookHandler(ctx));
 
+  // One-click unsubscribe from mail apps: a form POST with no session or Origin (RFC 8058).
+  app.post('/api/email/one-click', ...oneClickUnsubscribe(ctx));
+
   app.use(express.json({ limit: '1mb' }));
   app.use('/api', attachUser(ctx));
   // Scheduled jobs carry a Bearer secret instead of a browser Origin.
@@ -61,6 +65,7 @@ export function createApp(ctx: AppContext, opts: AppOptions = {}): Express {
   app.use('/api', createAdminRouter(ctx));
   app.use('/api', createAdminOpsRouter(ctx));
   app.use('/api', createUploadsRouter(ctx));
+  app.use('/api', createEmailRouter(ctx));
   app.use('/api', createCronRouter(ctx));
   app.use('/api', () => {
     throw new HttpError(404, 'API route not found.');

@@ -8,6 +8,7 @@ import type { AppContext } from '../context.ts';
 import { HttpError, clientIp, hashIp, makeId, naira, parse } from '../http.ts';
 import { type AdAccountRow, type CampaignRow, closeCampaign, loadCampaignDtos, postLedger, toAccountDto } from '../services/campaigns.ts';
 import { audit } from '../services/guards.ts';
+import { emailUser, targetTitle } from '../services/mailer.ts';
 import { notify } from '../services/notify.ts';
 import { getCreatorBalance } from '../services/payouts.ts';
 import { adminAreaGuard, hasPermission, requirePermission } from '../services/roles.ts';
@@ -112,6 +113,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       body: `${reason} You can appeal from your studio if you think this is wrong.`,
       link: '/studio?tab=stories',
     });
+    await emailUser(ctx, a.author_id, (u) => ({ template: 'story_taken_down', name: u.name, title: a.title, reason, link: '/studio' }));
     await log(req, 'article.takedown', 'article', a.id, { title: a.title, reason });
     return a;
   };
@@ -144,6 +146,19 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       [status, body.note, req.authUser!.id, r.target_type, r.target_id]
     );
     if (r.reporter_id) {
+      const target =
+        r.target_type === 'article'
+          ? (await ctx.db.one<{ t: string }>('SELECT title AS t FROM articles WHERE id = $1', [r.target_id]))?.t
+          : r.target_type === 'campaign'
+            ? (await ctx.db.one<{ t: string }>('SELECT name AS t FROM campaigns WHERE id = $1', [r.target_id]))?.t
+            : null;
+      await emailUser(ctx, r.reporter_id, (u) => ({
+        template: 'report_update',
+        name: u.name,
+        title: target ?? (r.target_type === 'comment' ? 'a comment' : 'the item you reported'),
+        outcome: status,
+        note: status === 'actioned' ? null : body.note,
+      }));
       await notify(ctx.db, r.reporter_id, 'report_resolved', {
         title: status === 'actioned' ? 'We acted on your report' : 'We reviewed your report',
         body: status === 'actioned' ? 'Thank you. The item broke our rules and we have dealt with it.' : 'We did not find a rule break this time.',
@@ -171,6 +186,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       [a.id]
     );
     await notify(ctx.db, a.author_id, 'content_approved', { title: `Reinstated: ${a.title}`, body: 'Your story is live again.', link: `/articles/${a.slug}` });
+    await emailUser(ctx, a.author_id, (u) => ({ template: 'story_reinstated', name: u.name, title: a.title, link: `/articles/${a.slug}` }));
     await log(req, 'article.reinstate', 'article', a.id, { title: a.title });
     res.json({ ok: true, status: 'published' });
   });
@@ -267,6 +283,8 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       req.authUser!.id,
       ap.id,
     ]);
+    const appealed = await targetTitle(ctx, ap.target_type, ap.target_id);
+    await emailUser(ctx, ap.user_id, (u) => ({ template: 'appeal_resolved', name: u.name, targetTitle: appealed, upheld: body.decision === 'upheld', note: body.note }));
     await notify(ctx.db, ap.user_id, 'appeal_resolved', {
       title: body.decision === 'overturned' ? 'Your appeal was successful' : 'Your appeal was not successful',
       body: body.note,
@@ -371,6 +389,14 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
     if (!t) throw new HttpError(404, 'Ticket not found.');
     await ctx.db.query('INSERT INTO support_messages (id, ticket_id, author_id, is_staff, body) VALUES ($1, $2, $3, true, $4)', [makeId('smg'), t.id, req.authUser!.id, body.body]);
     await ctx.db.query('UPDATE support_tickets SET status = $1, updated_at = now() WHERE id = $2', [body.status, t.id]);
+    await emailUser(ctx, t.user_id, (u) => ({
+      template: 'support_reply',
+      name: u.name,
+      subject: t.subject,
+      message: body.body.length > 1200 ? `${body.body.slice(0, 1197)}…` : body.body,
+      link: `/support/${t.id}`,
+      resolved: body.status === 'resolved',
+    }));
     await notify(ctx.db, t.user_id, 'support_reply', {
       title: body.status === 'resolved' ? `Resolved: ${t.subject}` : `Support replied: ${t.subject}`,
       body: body.body.slice(0, 280),
@@ -460,6 +486,8 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       ]);
     });
     await log(req, 'privacy.delete_account', 'user', user.id, { requestId: d.id });
+    // Sent to the address the account had; it no longer exists, so the email carries no account links.
+    await ctx.email.send(user.email, { template: 'privacy_request', name: user.name, status: 'completed' });
     res.json({ ok: true });
   });
 
@@ -469,6 +497,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
     if (!d || d.status !== 'open') throw new HttpError(409, 'This request is not open.');
     await ctx.db.query("UPDATE data_requests SET status = 'rejected', admin_note = $1, resolved_by = $2, resolved_at = now() WHERE id = $3", [note, req.authUser!.id, d.id]);
     await notify(ctx.db, d.user_id, 'support_reply', { title: 'About your account deletion request', body: note, link: '/account#privacy' });
+    await emailUser(ctx, d.user_id, (u) => ({ template: 'privacy_request', name: u.name, status: 'declined', note }));
     await log(req, 'privacy.reject', 'user', d.user_id, { requestId: d.id, note });
     res.json({ ok: true });
   });
@@ -485,6 +514,12 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       for (const r of new Set(roles)) await q.query('INSERT INTO user_roles (user_id, role, granted_by) VALUES ($1, $2, $3)', [id, r, req.authUser!.id]);
     });
     await log(req, 'user.staff_roles', 'user', id, { before, after: roles });
+    const LABEL: Record<string, string> = { editor: 'Editor', finance: 'Finance' };
+    const staffNow = [...new Set(roles)].filter((r) => LABEL[r]).sort();
+    const staffBefore = before.filter((r) => LABEL[r]).sort();
+    if (staffNow.join() !== staffBefore.join()) {
+      await emailUser(ctx, id, (u) => ({ template: 'staff_access', name: u.name, roles: staffNow.map((r) => LABEL[r]) }));
+    }
     res.json({ ok: true, roles });
   });
 
@@ -540,6 +575,14 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       body: status === 'active' ? 'Your campaign is running now.' : `It starts on ${new Date(c.starts_at!).toDateString()}.`,
       link: c.kind === 'promotion' ? '/studio?tab=promotions' : `/ads/campaigns/${c.id}`,
     });
+    await emailUser(ctx, c.owner_id, (u) => ({
+      template: 'campaign_decision',
+      name: u.name,
+      campaign: c.name,
+      approved: true,
+      note: status === 'scheduled' ? `It starts on ${new Date(c.starts_at!).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.` : null,
+      link: c.kind === 'promotion' ? '/studio' : `/ads/campaigns/${c.id}`,
+    }));
     await log(req, 'campaign.approve', 'campaign', c.id, { name: c.name, kind: c.kind });
     res.json({ ok: true, status });
   });
@@ -560,6 +603,14 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       body: `${note} The unspent budget is back on your balance. Edit and resubmit, or appeal.`,
       link: c.kind === 'promotion' ? '/studio?tab=promotions' : `/ads/campaigns/${c.id}`,
     });
+    await emailUser(ctx, c.owner_id, (u) => ({
+      template: 'campaign_decision',
+      name: u.name,
+      campaign: c.name,
+      approved: false,
+      note: `${note} The unspent budget is back on your balance.`,
+      link: c.kind === 'promotion' ? '/studio' : `/ads/campaigns/${c.id}`,
+    }));
     await log(req, 'campaign.reject', 'campaign', c.id, { name: c.name, note });
     res.json({ ok: true, status: 'rejected' });
   });
@@ -604,6 +655,14 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       body: status === 'verified' ? 'You can now submit ad campaigns.' : note,
       link: '/ads',
     });
+    await emailUser(ctx, a.owner_id, (u) => ({
+      template: 'advertiser_verification',
+      name: u.name,
+      accountName: a.business_name || 'your business',
+      approved: status === 'verified',
+      suspended: status === 'suspended',
+      note: note || null,
+    }));
     await log(req, `advertiser.${decision}`, 'ad_account', a.id, { business: a.business_name, note });
     res.json({ ok: true, status });
   });
@@ -624,6 +683,14 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       postLedger(q, { accountId: a.id, type: 'adjustment', amountKobo: kobo, balanceDelta: kobo, referenceId: `ADJ-${Date.now()}`, description: body.reason, actorId: req.authUser!.id })
     );
     await log(req, 'ad_account.adjust', 'ad_account', a.id, { amountNaira: body.amountNaira, reason: body.reason });
+    await emailUser(ctx, a.owner_id, (u) => ({
+      template: 'ad_account_credit',
+      name: u.name,
+      accountName: a.business_name || 'your ad account',
+      amount: `${body.amountNaira < 0 ? '−' : '+'}₦${Math.abs(body.amountNaira).toLocaleString('en-NG')}`,
+      kind: 'adjustment',
+      note: body.reason,
+    }));
     res.json({ ok: true, balanceNaira: naira(balance) });
   });
 
@@ -651,6 +718,14 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
       })
     );
     await log(req, 'ad_account.refund', 'ad_account', a.id, { amountNaira: body.amountNaira, reference: body.reference, reason: body.reason });
+    await emailUser(ctx, a.owner_id, (u) => ({
+      template: 'ad_account_credit',
+      name: u.name,
+      accountName: a.business_name || 'your ad account',
+      amount: `₦${body.amountNaira.toLocaleString('en-NG')}`,
+      kind: 'refund',
+      note: `${body.reason} (reference ${body.reference})`,
+    }));
     res.json({ ok: true, balanceNaira: naira(balance) });
   });
 

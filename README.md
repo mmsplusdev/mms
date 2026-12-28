@@ -62,7 +62,7 @@ The project deploys as static files plus one Node function for `/api`, using `np
 4. **Set environment variables** (see `.env.example` for all of them):
    - `SESSION_SECRET`: `openssl rand -base64 48`
    - `CRON_SECRET`: `openssl rand -hex 24`
-   - `PAYSTACK_SECRET_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`
+   - `PAYSTACK_SECRET_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`, and optionally `EMAIL_REPLY_TO` (a support inbox for replies)
    - `APP_URL`: your public address, for example `https://www.mmsplus.online`
    - For a Preview with sample data only: `SEED_DEMO_DATA=true` and `DEMO_PASSWORD` (sample accounts sign in with email and password like anyone else)
 5. **Deploy**, then create your admin account against the production database:
@@ -72,7 +72,21 @@ The project deploys as static files plus one Node function for `/api`, using `np
 6. **Set up Paystack** (Settings → API Keys & Webhooks):
    - Webhook URL: `https://<your-domain>/api/webhooks/paystack`
    - For automatic Thursday payouts, turn off the OTP for transfers (Settings → Preferences), then switch on automatic payouts in Admin → Pricing & settings. Until then, payouts wait in Admin → Payouts for you to pay by hand and mark as paid.
-7. **Verify your sending domain in Resend** and use it in `EMAIL_FROM`.
+7. **Verify your sending domain in Resend** (Domains → Add domain, then add the DNS records it shows at your registrar) and use that domain in `EMAIL_FROM`. Until the domain is verified, Resend refuses to send from it.
+8. **Fill in the email footer** in Admin → Pricing & settings: social links (each one adds an icon to every email) and the postal address. Admin → Emails previews every email and can send you a test.
+
+Preview builds skip database migrations, because previews share the production database unless Neon gives each one its own branch. Set `PREVIEW_MIGRATIONS=true` for Preview once they do.
+
+### Email
+
+Every email is built in `server/email/templates.ts` and rendered by `server/email/layout.ts`: a white, table-based layout that works in Gmail, Outlook and Apple Mail, with the logo, social icons and a footer. Images live in `public/email/` as PNG, because most mail apps do not show SVG.
+
+Emails fall into categories (`server/email/categories.ts`). Security, receipts and account decisions always send. The rest follow each person's email preferences, and every optional email carries:
+
+- an **Unsubscribe** link to `/email/preferences`, signed for that person and category, so it works without signing in. Opening the page changes nothing (mail scanners open links); the reader confirms with a button.
+- **one-click unsubscribe headers** (RFC 8058), so Gmail and Apple Mail show their own Unsubscribe button. Those POST to `/api/email/one-click`.
+
+Readers can change the same switches under Account → Email. Every send is recorded in `email_log`, including the ones skipped because the recipient switched that category off.
 
 ### Scheduled jobs
 

@@ -7,7 +7,7 @@ import {
   DEFAULT_REFUND_REQUEST_WINDOW_DAYS,
   MIN_WITHDRAWAL_KOBO,
 } from '../../src/lib/walletEngine.ts';
-import type { AdminSettings, ArticleCategory } from '../../src/types/mms.ts';
+import type { AdminSettings, ArticleCategory, SocialLinks } from '../../src/types/mms.ts';
 import type { Queryable } from '../db/index.ts';
 import { naira } from '../http.ts';
 
@@ -31,6 +31,23 @@ export interface Settings {
   adFrequencyCap: number;
   maxVideoMb: number;
   maxDocumentMb: number;
+  /** Public profiles shown as icons in email footers and the site footer. */
+  socialLinks: SocialLinks;
+  /** Postal line at the bottom of every email. */
+  emailFooterAddress: string;
+}
+
+export const SOCIAL_KEYS = ['x', 'linkedin', 'facebook', 'instagram', 'youtube', 'whatsapp'] as const;
+
+function readSocial(raw: string | undefined): SocialLinks {
+  try {
+    const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;
+    const out: SocialLinks = {};
+    for (const k of SOCIAL_KEYS) if (typeof o[k] === 'string' && /^https:\/\//.test(o[k] as string)) out[k] = o[k] as string;
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 function num(value: string | undefined, fallback: number): number {
@@ -66,6 +83,8 @@ export async function getSettings(q: Queryable): Promise<Settings> {
     adFrequencyCap: num(map.get('ad_frequency_cap'), 3),
     maxVideoMb: num(map.get('max_video_mb'), 200),
     maxDocumentMb: num(map.get('max_document_mb'), 25),
+    socialLinks: readSocial(map.get('social_links')),
+    emailFooterAddress: map.get('email_footer_address') ?? 'Lagos, Nigeria',
   };
 }
 
@@ -104,5 +123,7 @@ export function toAdminSettings(s: Settings): AdminSettings {
     adFrequencyCap: s.adFrequencyCap,
     maxVideoMb: s.maxVideoMb,
     maxDocumentMb: s.maxDocumentMb,
+    socialLinks: s.socialLinks,
+    emailFooterAddress: s.emailFooterAddress,
   };
 }

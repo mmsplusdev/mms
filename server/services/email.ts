@@ -1,169 +1,202 @@
 import type { Db } from '../db/index.ts';
 import { makeId } from '../http.ts';
+import { allows, isOptional, preferencesToken } from '../email/categories.ts';
+import { renderEmail, type RenderEnv } from '../email/layout.ts';
+import { buildEmail, type EmailTemplate } from '../email/templates.ts';
+import { readPrefs } from './notify.ts';
+import { getSettings } from './settings.ts';
+
+export type { EmailTemplate } from '../email/templates.ts';
 
 /**
- * Transactional email. Sends through Resend's REST API when RESEND_API_KEY is set;
- * otherwise prints the message to the server log (handy in local development).
- * Every attempt is recorded in email_log.
+ * Email. Sends through Resend's REST API when RESEND_API_KEY is set; otherwise prints the
+ * message to the server log (handy in local development). Every attempt is recorded in email_log.
+ *
+ * Optional emails (wallet reminders, followed writers, staff alerts…) respect the recipient's
+ * email preferences and carry one-click unsubscribe headers; required ones always send.
  */
-
-export type EmailTemplate =
-  | { template: 'verify_email'; name: string; link: string }
-  | { template: 'reset_password'; name: string; link: string }
-  | { template: 'purchase_receipt'; name: string; packageName: string; credits: number; amount: string; reference: string; link: string }
-  | { template: 'withdrawal_paid'; name: string; amount: string; reference: string; bank: string }
-  | { template: 'withdrawal_failed'; name: string; amount: string; reference: string; reason: string }
-  | { template: 'article_approved'; name: string; title: string; link: string }
-  | { template: 'article_rejected'; name: string; title: string; note: string; link: string }
-  | { template: 'refund_resolved'; name: string; title: string; approved: boolean; credits: number; note: string | null };
-
 export interface EmailService {
   readonly configured: boolean;
-  send(to: string, message: EmailTemplate): Promise<void>;
+  send(to: string, message: EmailTemplate, opts?: SendOptions): Promise<void>;
+  /** Many recipients at once (Resend's batch endpoint). Optional so simple fakes can skip it. */
+  sendBatch?(items: Array<{ to: string; message: EmailTemplate }>): Promise<void>;
 }
 
-const esc = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-function render(m: EmailTemplate): { subject: string; lines: string[]; cta?: { label: string; href: string } } {
-  switch (m.template) {
-    case 'verify_email':
-      return {
-        subject: 'Confirm your MMS PLUS email address',
-        lines: [`Hi ${m.name},`, 'Please confirm your email address to finish setting up your MMS PLUS account. The link expires in 48 hours.'],
-        cta: { label: 'Confirm email', href: m.link },
-      };
-    case 'reset_password':
-      return {
-        subject: 'Reset your MMS PLUS password',
-        lines: [
-          `Hi ${m.name},`,
-          'Someone asked to reset the password for your MMS PLUS account. The link expires in 1 hour.',
-          'If this was not you, you can ignore this email; your password will not change.',
-        ],
-        cta: { label: 'Choose a new password', href: m.link },
-      };
-    case 'purchase_receipt':
-      return {
-        subject: `Receipt: ${m.credits} MMS PLUS credits`,
-        lines: [
-          `Hi ${m.name},`,
-          `Thank you for your purchase. ${m.credits} credits from the ${m.packageName} package are now in your wallet.`,
-          `Amount paid: ${m.amount}`,
-          `Reference: ${m.reference}`,
-        ],
-        cta: { label: 'Open your wallet', href: m.link },
-      };
-    case 'withdrawal_paid':
-      return {
-        subject: `Payout sent: ${m.amount}`,
-        lines: [`Hi ${m.name},`, `Your MMS PLUS payout of ${m.amount} has been sent to ${m.bank}.`, `Reference: ${m.reference}`],
-      };
-    case 'withdrawal_failed':
-      return {
-        subject: `Payout not completed: ${m.reference}`,
-        lines: [
-          `Hi ${m.name},`,
-          `We could not complete your payout of ${m.amount}. The amount is back in your withdrawable balance.`,
-          `Reason: ${m.reason}`,
-        ],
-      };
-    case 'article_approved':
-      return {
-        subject: `Published: ${m.title}`,
-        lines: [`Hi ${m.name},`, `Your story “${m.title}” has been approved and is now live on MMS PLUS.`],
-        cta: { label: 'View the story', href: m.link },
-      };
-    case 'article_rejected':
-      return {
-        subject: `Changes needed: ${m.title}`,
-        lines: [`Hi ${m.name},`, `Your story “${m.title}” needs changes before it can be published.`, `Editor’s note: ${m.note}`],
-        cta: { label: 'Edit the story', href: m.link },
-      };
-    case 'refund_resolved':
-      return {
-        subject: m.approved ? `Refund approved: ${m.title}` : `Refund request declined: ${m.title}`,
-        lines: [
-          `Hi ${m.name},`,
-          m.approved
-            ? `Your refund request for “${m.title}” was approved. ${m.credits} credits are back in your wallet.`
-            : `Your refund request for “${m.title}” was declined.`,
-          ...(m.note ? [`Note from our team: ${m.note}`] : []),
-        ],
-      };
-  }
+export interface SendOptions {
+  /** A test send from the admin gallery: "[Test]" in the subject, no preference check. */
+  test?: boolean;
 }
 
-function toHtml(r: ReturnType<typeof render>, appUrl: string): string {
-  const paras = r.lines.map((l) => `<p style="margin:0 0 14px;line-height:1.6">${esc(l)}</p>`).join('');
-  const button = r.cta
-    ? `<p style="margin:24px 0"><a href="${esc(r.cta.href)}" style="background:#0B1933;color:#F5D061;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600">${esc(r.cta.label)}</a></p>
-       <p style="font-size:12px;color:#6B7280">Or paste this link into your browser: ${esc(r.cta.href)}</p>`
-    : '';
-  const logo = `${appUrl.replace(/\/$/, '')}/brand/logo.png`;
-  return `<!doctype html><html><body style="margin:0;padding:24px;background:#F4F1E9;font-family:Arial,sans-serif;color:#111827">
-    <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #E5E0D5;border-radius:12px;overflow:hidden">
-      <div style="background:#0B1933;padding:22px 28px;text-align:center">
-        <img src="${esc(logo)}" width="132" height="104" alt="MMS PLUS" style="display:inline-block;border:0;color:#D4AF37;font:bold 18px Georgia,serif" />
-      </div>
-      <div style="padding:28px">${paras}${button}</div>
-    </div></body></html>`;
+interface Recipient {
+  id: string;
+  status: string;
+  notification_prefs: unknown;
 }
 
-function toText(r: ReturnType<typeof render>): string {
-  return [...r.lines, ...(r.cta ? ['', `${r.cta.label}: ${r.cta.href}`] : [])].join('\n\n');
+interface Prepared {
+  to: string;
+  template: string;
+  subject: string;
+  payload: Record<string, unknown>;
 }
 
 export function createEmailService(
   db: Db,
-  opts: { apiKey: string | null; from: string; appUrl?: string },
+  opts: { apiKey: string | null; from: string; replyTo?: string | null; appUrl?: string; secret?: string },
   fetchImpl: typeof fetch = fetch
 ): EmailService {
+  const appUrl = (opts.appUrl ?? 'https://www.mmsplus.online').replace(/\/$/, '');
+  const secret = opts.secret ?? 'mmsplus-dev-email-secret';
+
+  async function log(p: { to: string; template: string; subject: string }, status: 'sent' | 'logged' | 'failed' | 'skipped', providerId: string | null, error: string | null) {
+    try {
+      await db.query(
+        `INSERT INTO email_log (id, to_email, template, subject, status, provider_message_id, error) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [makeId('eml'), p.to, p.template, p.subject.slice(0, 300), status, providerId, error?.slice(0, 500) ?? null]
+      );
+    } catch (err) {
+      console.error('[email] could not write email_log:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  /** Renders one message for one recipient, or returns null when their preferences say no. */
+  async function prepare(to: string, message: EmailTemplate, sendOpts: SendOptions = {}): Promise<Prepared | null> {
+    const spec = buildEmail(message);
+    const user = await db.one<Recipient>('SELECT id, status, notification_prefs FROM users WHERE email = $1', [to.toLowerCase()]);
+    if (!sendOpts.test && user) {
+      const closing = message.template === 'privacy_request' || message.template === 'account_status';
+      if (user.status === 'deleted' && !closing) return null;
+      if (!allows(readPrefs(user.notification_prefs), spec.category)) {
+        await log({ to, template: message.template, subject: spec.subject }, 'skipped', null, `Recipient switched off ${spec.category} emails`);
+        return null;
+      }
+    }
+    const settings = await getSettings(db);
+    const token = user ? preferencesToken(secret, user.id, spec.category) : null;
+    const env: RenderEnv = {
+      appUrl,
+      social: settings.socialLinks,
+      address: settings.emailFooterAddress,
+      preferencesUrl: token ? `${appUrl}/email/preferences?t=${encodeURIComponent(token)}` : null,
+      unsubscribeUrl: token ? `${appUrl}/email/preferences?t=${encodeURIComponent(token)}&unsubscribe=1` : null,
+    };
+    const rendered = renderEmail(spec, env);
+    const subject = sendOpts.test ? `[Test] ${rendered.subject}` : rendered.subject;
+    const headers: Record<string, string> = {};
+    if (token && isOptional(spec.category)) {
+      // RFC 8058 one-click unsubscribe: Gmail and Apple Mail show their own Unsubscribe button.
+      headers['List-Unsubscribe'] = `<${appUrl}/api/email/one-click?t=${encodeURIComponent(token)}>`;
+      headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+    }
+    return {
+      to,
+      template: message.template,
+      subject,
+      payload: {
+        from: opts.from,
+        to: [to],
+        subject,
+        html: rendered.html,
+        text: rendered.text,
+        ...(opts.replyTo ? { reply_to: opts.replyTo } : {}),
+        ...(Object.keys(headers).length ? { headers } : {}),
+        tags: [{ name: 'template', value: message.template }],
+      },
+    };
+  }
+
+  /** POSTs to Resend, waiting and retrying when it rate-limits us. */
+  async function post(path: string, body: unknown): Promise<{ ok: boolean; json: Record<string, unknown>; status: number }> {
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetchImpl(`https://api.resend.com${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (res.status === 429 && attempt < 3) {
+        const wait = Math.min(Number(res.headers.get('retry-after') ?? 1) * 1000 || 1000, 3000);
+        await new Promise((r) => setTimeout(r, wait));
+        continue;
+      }
+      return { ok: res.ok, json, status: res.status };
+    }
+  }
+
+  async function deliver(p: Prepared): Promise<void> {
+    if (!opts.apiKey) {
+      console.log(`[email] (not sent: RESEND_API_KEY unset) to=${p.to} subject="${p.subject}"\n${String(p.payload.text)}\n`);
+      await log(p, 'logged', null, null);
+      return;
+    }
+    try {
+      const r = await post('/emails', p.payload);
+      if (r.ok) await log(p, 'sent', (r.json.id as string) ?? null, null);
+      else {
+        const error = (r.json.message as string) ?? `HTTP ${r.status}`;
+        console.error(`[email] failed to send "${p.subject}" to ${p.to}: ${error}`);
+        await log(p, 'failed', null, error);
+      }
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      console.error(`[email] failed to send "${p.subject}" to ${p.to}: ${error}`);
+      await log(p, 'failed', null, error);
+    }
+  }
+
   return {
     configured: Boolean(opts.apiKey),
-    async send(to, message) {
-      const rendered = render(message);
-      let status: 'sent' | 'logged' | 'failed' = 'logged';
-      let providerId: string | null = null;
-      let error: string | null = null;
-
-      if (opts.apiKey) {
+    async send(to, message, sendOpts) {
+      try {
+        const p = await prepare(to, message, sendOpts);
+        if (p) await deliver(p);
+      } catch (err) {
+        // An email problem must never break the action that triggered it.
+        console.error(`[email] could not prepare "${message.template}" for ${to}:`, err instanceof Error ? err.message : err);
+      }
+    },
+    async sendBatch(items) {
+      const prepared: Prepared[] = [];
+      for (const i of items) {
         try {
-          const res = await fetchImpl('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              from: opts.from,
-              to: [to],
-              subject: rendered.subject,
-              html: toHtml(rendered, opts.appUrl ?? 'https://www.mmsplus.online'),
-              text: toText(rendered),
-            }),
-            signal: AbortSignal.timeout(15_000),
-          });
-          const json = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
-          if (res.ok) {
-            status = 'sent';
-            providerId = json.id ?? null;
-          } else {
-            status = 'failed';
-            error = json.message ?? `HTTP ${res.status}`;
+          const p = await prepare(i.to, i.message);
+          if (p) prepared.push(p);
+        } catch (err) {
+          console.error(`[email] could not prepare "${i.message.template}" for ${i.to}:`, err instanceof Error ? err.message : err);
+        }
+      }
+      if (!opts.apiKey) {
+        for (const p of prepared) await deliver(p);
+        return;
+      }
+      for (let n = 0; n < prepared.length; n += 100) {
+        const chunk = prepared.slice(n, n + 100);
+        try {
+          // The batch endpoint does not take tags.
+          const r = await post('/emails/batch', chunk.map(({ payload: { tags: _tags, ...rest } }) => rest));
+          const ids = Array.isArray(r.json.data) ? (r.json.data as Array<{ id?: string }>) : [];
+          for (const [k, p] of chunk.entries()) {
+            if (r.ok) await log(p, 'sent', ids[k]?.id ?? null, null);
+            else await log(p, 'failed', null, (r.json.message as string) ?? `HTTP ${r.status}`);
           }
         } catch (err) {
-          status = 'failed';
-          error = err instanceof Error ? err.message : String(err);
+          for (const p of chunk) await log(p, 'failed', null, err instanceof Error ? err.message : String(err));
         }
-      } else {
-        console.log(`[email] (not sent: RESEND_API_KEY unset) to=${to} subject="${rendered.subject}"\n${toText(rendered)}\n`);
       }
-
-      if (status === 'failed') console.error(`[email] failed to send "${rendered.subject}" to ${to}: ${error}`);
-
-      await db.query(
-        `INSERT INTO email_log (id, to_email, template, subject, status, provider_message_id, error)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [makeId('eml'), to, message.template, rendered.subject, status, providerId, error]
-      );
     },
   };
+}
+
+/** Renders a message the way a recipient would see it, for the admin gallery. Links point at the real site. */
+export async function renderPreview(db: Db, appUrl: string, message: EmailTemplate) {
+  const settings = await getSettings(db);
+  const base = appUrl.replace(/\/$/, '');
+  return renderEmail(buildEmail(message), {
+    appUrl: base,
+    social: settings.socialLinks,
+    address: settings.emailFooterAddress,
+    preferencesUrl: `${base}/account#email`,
+    unsubscribeUrl: `${base}/account#email`,
+  });
 }

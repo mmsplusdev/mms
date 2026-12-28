@@ -13,6 +13,8 @@ import type {
   MediaAssetDto,
   NotificationItem,
   NotificationPrefs,
+  AdminEmailsData,
+  EmailPreferencesView,
   Placement,
   PrivacyRequestRow,
   PrivacyStatus,
@@ -210,6 +212,13 @@ export interface WithdrawalInput {
   accountName: string;
 }
 
+export interface EmailPreferencesChange {
+  set?: Record<string, boolean>;
+  pauseAll?: boolean;
+  /** Switch off the category the email link came from. */
+  unsubscribe?: boolean;
+}
+
 export const api = {
   // Session
   me: () => get<SessionPayload>('/auth/me'),
@@ -288,6 +297,12 @@ export const api = {
   unreadCount: () => get<{ unread: number }>('/notifications/unread-count'),
   markRead: (ids?: string[]) => post<{ ok: true }>('/notifications/read', ids ? { ids } : {}),
   updatePrefs: (prefs: Partial<NotificationPrefs>) => patch<{ prefs: NotificationPrefs }>('/me/notification-prefs', prefs),
+
+  // Email preferences: from a signed link in an email, or for the signed-in reader
+  emailPreferences: (token: string) => get<{ view: EmailPreferencesView }>(`/email/preferences?t=${encodeURIComponent(token)}`),
+  saveEmailPreferences: (token: string, change: EmailPreferencesChange) => post<{ view: EmailPreferencesView }>('/email/preferences', { token, ...change }),
+  myEmailPreferences: () => get<{ view: EmailPreferencesView }>('/me/email-preferences'),
+  saveMyEmailPreferences: (change: EmailPreferencesChange) => post<{ view: EmailPreferencesView }>('/me/email-preferences', change),
 
   // Support, appeals and privacy
   tickets: () => get<{ tickets: SupportTicket[] }>('/support/tickets'),
@@ -405,5 +420,8 @@ export const api = {
     auditLog: (offset = 0) => get<{ entries: AuditLogEntry[] }>(`/admin/audit-log${qs({ limit: 50, offset })}`),
     report: (from?: string, to?: string) => get<AdminReport>(`/admin/reports${qs({ from, to })}`),
     exportUrl: (type: string, from?: string, to?: string) => `/api/admin/exports/${type}${qs({ from, to })}`,
+    emails: () => get<AdminEmailsData>('/admin/emails'),
+    emailPreview: (id: string) => get<{ subject: string; html: string; text: string }>(`/admin/emails/${id}/preview`),
+    sendTestEmail: (id: string) => post<{ ok: boolean; status: string; message: string }>(`/admin/emails/${id}/test`),
   },
 };

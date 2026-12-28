@@ -679,6 +679,15 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
       ON CONFLICT (key) DO NOTHING;
     `,
   },
+  {
+    // Email preferences: emails a recipient switched off are logged as skipped.
+    id: '004_email_preferences',
+    sql: `
+      ALTER TABLE email_log DROP CONSTRAINT IF EXISTS email_log_status_check;
+      ALTER TABLE email_log ADD CONSTRAINT email_log_status_check CHECK (status IN ('sent', 'logged', 'failed', 'skipped'));
+      CREATE INDEX IF NOT EXISTS email_log_created_idx ON email_log (created_at DESC);
+    `,
+  },
 ];
 
 /** Applies any migrations not yet recorded. Safe to run on every deploy. */

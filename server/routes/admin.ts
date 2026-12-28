@@ -17,14 +17,14 @@ import type {
 import { ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
 import type { AuthedRequest } from '../auth.ts';
 import { adminAreaGuard, hasPermission } from '../services/roles.ts';
-import { notifyMany } from '../services/notify.ts';
 import { publishMedia } from './media.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, clientIp, hashIp, naira, pagination, parse } from '../http.ts';
 import { audit } from '../services/guards.ts';
 import { toPaymentDto } from '../services/payments.ts';
 import { markPaidManually, payWithPaystack, rejectWithdrawal, toWithdrawalDto, WITHDRAWAL_SELECT } from '../services/payouts.ts';
-import { getSettings, setSetting, toAdminSettings } from '../services/settings.ts';
+import { announceStory, emailUser, lagosDate, loadStoryCard } from '../services/mailer.ts';
+import { getSettings, setSetting, SOCIAL_KEYS, toAdminSettings } from '../services/settings.ts';
 import { grantPromoCredits, refundUnlock, type PaymentRow } from '../services/wallet.ts';
 import { toPackageDto, type PackageRow } from './public.ts';
 
@@ -298,6 +298,10 @@ export function createAdminRouter(ctx: AppContext): Router {
         adFrequencyCap: z.coerce.number().int().min(1).max(50).optional(),
         maxVideoMb: z.coerce.number().int().min(5).max(5000).optional(),
         maxDocumentMb: z.coerce.number().int().min(1).max(500).optional(),
+        socialLinks: z
+          .object(Object.fromEntries(SOCIAL_KEYS.map((k) => [k, z.union([z.literal(''), z.url({ protocol: /^https$/, error: 'Social links must start with https://' }).max(300)]).optional()])))
+          .optional(),
+        emailFooterAddress: z.string().trim().max(160).optional(),
       }),
       req.body
     );
@@ -319,6 +323,11 @@ export function createAdminRouter(ctx: AppContext): Router {
       if (body.adFrequencyCap !== undefined) await setSetting(q, 'ad_frequency_cap', String(body.adFrequencyCap));
       if (body.maxVideoMb !== undefined) await setSetting(q, 'max_video_mb', String(body.maxVideoMb));
       if (body.maxDocumentMb !== undefined) await setSetting(q, 'max_document_mb', String(body.maxDocumentMb));
+      if (body.socialLinks) {
+        const clean = Object.fromEntries(Object.entries(body.socialLinks).filter(([, v]) => typeof v === 'string' && v));
+        await setSetting(q, 'social_links', JSON.stringify(clean));
+      }
+      if (body.emailFooterAddress !== undefined) await setSetting(q, 'email_footer_address', body.emailFooterAddress);
       if (body.categoryCredits) {
         const current = (await getSettings(q)).categoryCredits;
         for (const [cat, val] of Object.entries(body.categoryCredits)) {
@@ -389,6 +398,14 @@ export function createAdminRouter(ctx: AppContext): Router {
     if (!user) throw new HttpError(404, 'User not found.');
     const result = await ctx.db.tx((q) => grantPromoCredits(q, body.userId, body.credits, `Promotional grant: ${body.reason}`));
     await log(req, 'credits.grant_promo', 'user', body.userId, { credits: body.credits, reason: body.reason, reference: result.reference });
+    const expiryDays = (await getSettings(ctx.db)).promoCreditExpiryDays;
+    await emailUser(ctx, body.userId, (u) => ({
+      template: 'bonus_credits',
+      name: u.name,
+      credits: body.credits,
+      reason: body.reason,
+      expiresOn: expiryDays > 0 ? lagosDate(new Date(Date.now() + expiryDays * 86_400_000)) : null,
+    }));
     res.json({ ok: true, ...result });
   });
 
@@ -422,6 +439,7 @@ export function createAdminRouter(ctx: AppContext): Router {
     );
     if (!changed) throw new HttpError(404, 'User not found.');
     await log(req, status === 'suspended' ? 'user.suspend' : 'user.restore', 'user', targetId);
+    await emailUser(ctx, targetId, (u) => ({ template: 'account_status', name: u.name, status }));
     res.json({ ok: true, status });
   });
 
@@ -434,6 +452,7 @@ export function createAdminRouter(ctx: AppContext): Router {
     if (target.role === 'admin') throw new HttpError(400, 'Admin accounts are managed with the admin:create script.');
     await ctx.db.query('UPDATE users SET role = $1 WHERE id = $2', [role, targetId]);
     await log(req, 'user.change_role', 'user', targetId, { from: target.role, to: role });
+    if (target.role !== role) await emailUser(ctx, targetId, (u) => ({ template: 'role_changed', name: u.name, role }));
     res.json({ ok: true, role });
   });
 
@@ -536,21 +555,17 @@ export function createAdminRouter(ctx: AppContext): Router {
     );
     await log(req, 'article.approve', 'article', a.id, { title: a.title });
     await publishMedia(ctx.db, a.id);
-    if (!wasPublishedBefore) {
-      const followers = await ctx.db.query<{ follower_id: string }>(
-        'SELECT f.follower_id FROM follows f JOIN articles a ON a.author_id = f.creator_id WHERE a.id = $1',
-        [a.id]
-      );
-      await notifyMany(ctx.db, followers.map((f) => f.follower_id), 'followed_creator_published', {
-        title: `New from ${a.author_name}: ${a.title}`,
-        link: `/articles/${a.slug}`,
-      });
-    }
+    if (!wasPublishedBefore) await announceStory(ctx, a.id);
+    const story = await loadStoryCard(ctx, a.id);
     await ctx.email.send(a.author_email, {
       template: 'article_approved',
       name: a.author_name,
       title: a.title,
-      link: `${ctx.config.appUrl}/articles/${a.slug}`,
+      link: `/articles/${a.slug}`,
+      category: story?.category,
+      excerpt: story?.subtitle,
+      coverUrl: story?.coverUrl,
+      price: story && !story.free ? story.price : undefined,
     });
     res.json({ ok: true, status: 'published' });
   });

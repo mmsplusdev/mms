@@ -29,6 +29,7 @@ const ArticleEditorPage = lazy(() => import('./pages/ArticleEditorPage.tsx').the
 const AdsPage = lazy(() => import('./pages/ads/AdsPage.tsx').then((m) => ({ default: m.AdsPage })));
 const CampaignPage = lazy(() => import('./pages/ads/CampaignPage.tsx').then((m) => ({ default: m.CampaignPage })));
 const CampaignEditorPage = lazy(() => import('./pages/ads/CampaignEditorPage.tsx').then((m) => ({ default: m.CampaignEditorPage })));
+const EmailPreferencesPage = lazy(() => import('./pages/EmailPreferencesPage.tsx').then((m) => ({ default: m.EmailPreferencesPage })));
 const AdsPaymentCallbackPage = lazy(() => import('./pages/ads/AdsPaymentCallbackPage.tsx').then((m) => ({ default: m.AdsPaymentCallbackPage })));
 
 export default function App() {
@@ -42,6 +43,7 @@ export default function App() {
             <Route path="authors/:id" element={<AuthorPage />} />
             <Route path="payments/callback" element={<PaymentCallbackPage />} />
             <Route path="verify-email" element={<VerifyEmailPage />} />
+            <Route path="email/preferences" element={<EmailPreferencesPage />} />
             <Route path="forgot-password" element={<ForgotPasswordPage />} />
             <Route path="reset-password" element={<ResetPasswordPage />} />
             <Route path="terms" element={<TermsPage />} />

@@ -4,6 +4,7 @@ import type { Queryable } from '../db/index.ts';
 import { HttpError, makeId, makeRef, naira } from '../http.ts';
 import { recordFraudSignals } from './guards.ts';
 import type { PaystackChannel, PaystackTransaction } from './paystack.ts';
+import { emailUser, lagosDate } from './mailer.ts';
 import { getSettings } from './settings.ts';
 import { getWalletSummary, grantVerifiedPayment, type GrantResult, type PaymentRow } from './wallet.ts';
 
@@ -203,10 +204,18 @@ export async function sendReceipt(ctx: AppContext, result: SettleResult): Promis
     name: user.name,
     packageName: result.payment.packageName ?? 'credit',
     credits: result.payment.creditsToGrant + (result.payment.bonusCreditsToGrant ?? 0),
+    bonusCredits: result.payment.bonusCreditsToGrant ?? 0,
+    balance: result.wallet.totalCredits,
+    date: lagosDate(),
     amount: `₦${result.payment.amountNaira.toLocaleString('en-NG')}`,
     reference: result.payment.transactionRef,
     link: `${ctx.config.appUrl}/wallet`,
   });
+  // The first purchase by an invited reader rewards the person who invited them.
+  const reward = result.referralRewarded;
+  if (reward) {
+    await emailUser(ctx, reward.referrerUserId, (u) => ({ template: 'referral_reward', name: u.name, friendName: user.name, credits: reward.bonusCredits }));
+  }
 }
 
 /** Marks pending payments older than a day as abandoned (daily job). */

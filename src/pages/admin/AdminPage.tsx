@@ -8,6 +8,7 @@ import {
   Flag,
   HardDrive,
   LifeBuoy,
+  Mail,
   Megaphone,
   Rocket,
   Scale,
@@ -39,6 +40,7 @@ import { CommentsTab, PayoutsTab, RefundsTab, ReviewTab } from './AdminQueues.ts
 import { FraudTab, PaymentsTab, UsersTab } from './AdminPeople.tsx';
 import { AuditTab, ReportsTab } from './AdminReports.tsx';
 import { SettingsTab } from './AdminSettings.tsx';
+import { EmailsTab } from './AdminEmails.tsx';
 
 type Tab =
   | 'overview'
@@ -59,6 +61,7 @@ type Tab =
   | 'users'
   | 'privacy'
   | 'settings'
+  | 'emails'
   | 'reports'
   | 'audit';
 
@@ -273,6 +276,13 @@ export function AdminPage() {
             blurb: 'Credit prices, packages, payouts, advertising rates and limits.',
           },
           {
+            id: 'emails',
+            label: 'Emails',
+            icon: Mail,
+            needs: ['admin'],
+            blurb: 'Every email the platform sends, with previews, test sends and the delivery log.',
+          },
+          {
             id: 'audit',
             label: 'Audit log',
             icon: History,
@@ -390,6 +400,8 @@ export function AdminPage() {
             <CommentsTab />
           ) : tab === 'settings' ? (
             <SettingsTab data={data} onChange={reload} />
+          ) : tab === 'emails' ? (
+            <EmailsTab />
           ) : tab === 'reports' ? (
             <ReportsTab />
           ) : tab === 'flags' ? (

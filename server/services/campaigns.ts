@@ -13,6 +13,7 @@ import type {
 import type { AppContext } from '../context.ts';
 import type { Db, Queryable } from '../db/index.ts';
 import { HttpError, makeId, makeRef, naira } from '../http.ts';
+import { emailUser } from './mailer.ts';
 import { notify } from './notify.ts';
 import type { Settings } from './settings.ts';
 
@@ -391,17 +392,24 @@ let lastSync = 0;
  * Starts scheduled campaigns and finishes ones that reached their end date or
  * budget. Runs from the daily job and, at most once a minute, before delivery.
  */
-export async function syncCampaigns(db: Db, force = false): Promise<{ started: number; finished: number }> {
+export async function syncCampaigns(db: Db, force = false, ctx?: AppContext): Promise<{ started: number; finished: number }> {
   if (!force && Date.now() - lastSync < 60_000) return { started: 0, finished: 0 };
   lastSync = Date.now();
   const started = await db.run(
     "UPDATE campaigns SET status = 'active', updated_at = now() WHERE status = 'scheduled' AND (starts_at IS NULL OR starts_at <= now())"
   );
-  const due = await db.query<{ id: string }>(
-    `SELECT id FROM campaigns WHERE status IN ('active', 'paused', 'scheduled')
+  const due = await db.query<{ id: string; ended: boolean; unspent: number | string }>(
+    `SELECT id, (ends_at IS NOT NULL AND ends_at <= now()) AS ended, allocated_kobo - spent_kobo AS unspent FROM campaigns
+     WHERE status IN ('active', 'paused', 'scheduled')
        AND ((ends_at IS NOT NULL AND ends_at <= now()) OR (allocated_kobo - spent_kobo) * 1000 < cpm_kobo)`
   );
-  for (const d of due) await db.tx((q) => closeCampaign(q, d.id, 'completed', 'campaign finished', null));
+  for (const d of due) {
+    const closed = await db.tx((q) => closeCampaign(q, d.id, 'completed', 'campaign finished', null));
+    if (closed && ctx) {
+      const owner = await db.one<{ owner_id: string }>('SELECT owner_id FROM ad_accounts WHERE id = $1', [closed.account_id]);
+      if (owner) await emailCampaignSummary(ctx, { ownerId: owner.owner_id, campaign: closed }, d.ended ? 'ended' : 'exhausted', n(d.unspent));
+    }
+  }
   return { started, finished: due.length };
 }
 
@@ -440,9 +448,10 @@ export function readSlotToken(secret: string, token: string): SlotToken | null {
 /** Picks one eligible campaign for a placement, weighted by remaining budget. */
 export async function pickCampaign(
   db: Db,
-  opts: { placement: Placement; kind?: 'promotion' | 'ad'; category?: ArticleCategory; country?: string | null; viewerKey: string; viewerUserId: string | null; excludeArticleId?: string }
+  opts: { placement: Placement; kind?: 'promotion' | 'ad'; category?: ArticleCategory; country?: string | null; viewerKey: string; viewerUserId: string | null; excludeArticleId?: string },
+  ctx?: AppContext
 ): Promise<CampaignRow | null> {
-  await syncCampaigns(db);
+  await syncCampaigns(db, false, ctx);
   const params: unknown[] = [opts.placement];
   const where = ["c.status = 'active'", '$1 = ANY(c.placements)', '(c.starts_at IS NULL OR c.starts_at <= now())', '(c.ends_at IS NULL OR c.ends_at > now())'];
   where.push('(c.allocated_kobo - c.spent_kobo) * 1000 >= c.cpm_kobo');
@@ -518,7 +527,8 @@ export async function recordImpression(
   if (Date.now() - t.t > 30 * 60 * 1000) return (await settle(false, 'expired'), { valid: false, reason: 'expired' });
   if (t.v !== viewer.key) return (await settle(false, 'viewer_mismatch'), { valid: false, reason: 'viewer_mismatch' });
 
-  return ctx.db.tx(async (q) => {
+  let budgetAlert: { ownerId: string; campaign: CampaignRow } | null = null;
+  const outcome = await ctx.db.tx(async (q): Promise<EventOutcome> => {
     const c = await q.one<CampaignRow>('SELECT * FROM campaigns WHERE id = $1 FOR UPDATE', [t.c]);
     const fail = async (reason: string) => {
       await q.query(
@@ -565,9 +575,35 @@ export async function recordImpression(
         body: `₦${naira(n(updated.allocated_kobo) - nextSpent).toLocaleString('en-NG')} left. The campaign stops when the budget runs out.`,
         link: c.kind === 'promotion' ? '/studio?tab=promotions' : `/ads/campaigns/${c.id}`,
       });
+      budgetAlert = { ownerId: owner.owner_id, campaign: updated };
     }
     return { valid: true };
   });
+  if (budgetAlert) await emailCampaignSummary(ctx, budgetAlert, 'near');
+  return outcome;
+}
+
+const money = (kobo: number) => `₦${naira(kobo).toLocaleString('en-NG')}`;
+
+/** The campaign owner's email about budget use or the end of a campaign. */
+async function emailCampaignSummary(
+  ctx: AppContext,
+  { ownerId, campaign: c }: { ownerId: string; campaign: CampaignRow },
+  kind: 'near' | 'exhausted' | 'ended',
+  returnedKobo = 0
+) {
+  await emailUser(ctx, ownerId, (u) => ({
+    template: 'campaign_budget',
+    name: u.name,
+    campaign: c.name,
+    kind,
+    spent: money(n(c.spent_kobo)),
+    budget: money(n(c.budget_kobo)),
+    impressions: c.valid_impressions,
+    clicks: c.valid_clicks,
+    returned: returnedKobo > 0 ? money(returnedKobo) : null,
+    link: c.kind === 'promotion' ? '/studio' : `/ads/campaigns/${c.id}`,
+  }));
 }
 
 /** Records a click and returns where to send the reader. Only clicks on a counted impression are valid. */

@@ -7,7 +7,7 @@ import { createPaystackClient } from './services/paystack.ts';
 
 /** Builds the request context from config and a database connection. */
 export function createContext(config: AppConfig, db: Db, overrides: Partial<AppContext> = {}): AppContext {
-  const email = overrides.email ?? createEmailService(db, { apiKey: config.resendApiKey, from: config.emailFrom, appUrl: config.appUrl });
+  const email = overrides.email ?? createEmailService(db, { apiKey: config.resendApiKey, from: config.emailFrom, replyTo: config.emailReplyTo, appUrl: config.appUrl, secret: config.sessionSecret });
   return {
     db,
     config,

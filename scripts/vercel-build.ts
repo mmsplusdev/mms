@@ -26,6 +26,13 @@ async function prepareDatabase() {
     console.warn('[build] DATABASE_URL is not set: skipping migrations. Connect a Neon database to the project.');
     return;
   }
+  // Preview builds share the production database unless Neon gives each preview its own branch, so a
+  // branch's unmerged migration must not change the live schema. Set PREVIEW_MIGRATIONS=true once
+  // previews have their own database.
+  if (env === 'preview' && process.env.PREVIEW_MIGRATIONS !== 'true') {
+    console.warn('[build] Preview build: skipping migrations so the shared database is left alone (set PREVIEW_MIGRATIONS=true to run them).');
+    return;
+  }
   const db = createPostgresDb(databaseUrl);
   try {
     const applied = await migrate(db, (m) => console.log(`[build] ${m}`));

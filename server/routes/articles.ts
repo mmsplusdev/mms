@@ -10,6 +10,7 @@ import { signedMediaPath } from '../services/media.ts';
 import { notify } from '../services/notify.ts';
 import { hasPermission } from '../services/roles.ts';
 import { rateLimit, recordFraudSignals } from '../services/guards.ts';
+import { emailStaff, emailUser } from '../services/mailer.ts';
 import { getSettings } from '../services/settings.ts';
 import { getWalletSummary, refundUnlock, unlockArticle, type ArticleRow } from '../services/wallet.ts';
 
@@ -76,12 +77,22 @@ export function createArticlesRouter(ctx: AppContext): Router {
       throw err;
     }
     if (outcome.kind === 'unlocked') {
+      await emailUser(ctx, userId, (u) => ({
+        template: 'unlock_receipt',
+        name: u.name,
+        title: outcome.article.title,
+        link: `/articles/${outcome.article.slug}`,
+        credits: outcome.creditsCharged,
+        balance: outcome.wallet.totalCredits,
+        author: article?.authorName ?? 'MMS PLUS',
+      }));
       await notify(ctx.db, userId, 'article_unlocked', {
         title: `Unlocked: ${outcome.article.title}`,
         body: `${outcome.creditsCharged} credits deducted. It stays in your library.`,
         link: `/articles/${outcome.article.slug}`,
       });
       if (outcome.wallet.isExhausted) {
+        await emailUser(ctx, userId, (u) => ({ template: 'wallet_alert', name: u.name, kind: 'empty', balance: 0 }));
         await notify(ctx.db, userId, 'credits_exhausted', {
           title: 'You have used all your credits',
           body: 'Free previews stay open. Top up to unlock full stories.',
@@ -89,6 +100,7 @@ export function createArticlesRouter(ctx: AppContext): Router {
         });
       } else if (outcome.wallet.isLowBalance && outcome.wallet.totalCredits + outcome.creditsCharged > outcome.wallet.lowBalanceThreshold) {
         // Only when this unlock took the balance across the threshold, not on every unlock after.
+        await emailUser(ctx, userId, (u) => ({ template: 'wallet_alert', name: u.name, kind: 'low', balance: outcome.wallet.totalCredits }));
         await notify(ctx.db, userId, 'low_balance', {
           title: `${outcome.wallet.totalCredits} credits left`,
           body: `Your balance is at or below ${outcome.wallet.lowBalanceThreshold} credits.`,
@@ -140,6 +152,24 @@ export function createArticlesRouter(ctx: AppContext): Router {
       [userId]
     );
     await recordFraudSignals(ctx.db, userId, unlock.reading_tx_id, { refundRequestsLast30Days: recent?.n ?? 0 });
+    const info = await ctx.db.one<{ title: string; credits: number }>(
+      'SELECT a.title, u.credits_charged AS credits FROM article_unlocks u JOIN articles a ON a.id = u.article_id WHERE u.id = $1',
+      [unlock.id]
+    );
+    if (info) {
+      await emailUser(ctx, userId, (u) => ({ template: 'refund_requested', name: u.name, title: info.title, credits: info.credits }));
+      await emailStaff(ctx, 'finance', {
+        kind: 'refund',
+        title: 'New refund request',
+        summary: `${req.authUser!.name} asked for ${info.credits} credits back on “${info.title}”.`,
+        details: [
+          ['Story', info.title],
+          ['Credits', String(info.credits)],
+          ['Reason', reason.length > 160 ? `${reason.slice(0, 157)}…` : reason],
+        ],
+        link: '/admin?tab=refunds',
+      });
+    }
     res.status(201).json({ ok: true, message: 'Thanks. Our team will review your request and email you the outcome.' });
   });
 
@@ -223,6 +253,21 @@ export function createArticlesRouter(ctx: AppContext): Router {
     await rateLimit(ctx.db, `comment:${user.id}`, 10, 10 * 60);
     const id = makeId('cmt');
     await ctx.db.query('INSERT INTO comments (id, article_id, user_id, body) VALUES ($1, $2, $3, $4)', [id, article.id, user.id, body]);
+    if (article.author_id !== user.id) {
+      const story = await ctx.db.one<{ title: string; slug: string }>('SELECT title, slug FROM articles WHERE id = $1', [article.id]);
+      await emailUser(ctx, article.author_id, (u) =>
+        story
+          ? {
+              template: 'new_comment',
+              name: u.name,
+              title: story.title,
+              commenter: user.name,
+              excerpt: body.length > 280 ? `${body.slice(0, 277)}…` : body,
+              link: `/articles/${story.slug}#comments`,
+            }
+          : null
+      );
+    }
     const comment: ArticleComment = {
       id,
       articleId: article.id,

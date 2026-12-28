@@ -4,6 +4,7 @@ import type { AppContext } from '../context.ts';
 import { HttpError } from '../http.ts';
 import { pruneRateLimits } from '../services/guards.ts';
 import { expireStalePayments } from '../services/payments.ts';
+import { emailStaff } from '../services/mailer.ts';
 import { runThursdayPayouts } from '../services/payouts.ts';
 import { syncCampaigns } from '../services/campaigns.ts';
 import { expirePromoCredits, remindExpiringPromoCredits } from '../services/wallet.ts';
@@ -30,6 +31,29 @@ export function createCronRouter(ctx: AppContext): Router {
     authorize(req);
     const result = await runThursdayPayouts(ctx);
     console.info('[cron] thursday-payouts', result);
+    if (!result.skipped) {
+      const waiting = await ctx.db.one<{ n: number; total: number | string }>(
+        "SELECT count(*)::int AS n, COALESCE(SUM(amount_kobo), 0) AS total FROM creator_withdrawals WHERE status = 'pending'"
+      );
+      const pending = waiting?.n ?? 0;
+      if (result.released || result.attempted || pending) {
+        const paid = result.attempted - result.failed;
+        await emailStaff(ctx, 'finance', {
+          kind: 'payout_run',
+          title: `Thursday payouts: ${paid} sent${result.failed ? `, ${result.failed} failed` : ''}`,
+          summary: pending
+            ? `This week’s run has finished. ${pending === 1 ? 'One withdrawal still needs' : `${pending} withdrawals still need`} a manual payout or a closer look.`
+            : 'This week’s run has finished and the queue is clear.',
+          details: [
+            ['Released from schedule', String(result.released)],
+            ['Sent through Paystack', String(paid)],
+            ['Failed', String(result.failed)],
+            ['Still waiting', `${pending} (₦${(Number(waiting?.total ?? 0) / 100).toLocaleString('en-NG')})`],
+          ],
+          link: '/admin?tab=payouts',
+        });
+      }
+    }
     res.json({ ok: true, ...result });
   });
 
@@ -46,8 +70,8 @@ export function createCronRouter(ctx: AppContext): Router {
       "UPDATE campaign_payments SET status = 'abandoned', failure_reason = 'Expired without confirmation' WHERE status = 'pending' AND created_at < now() - interval '24 hours'"
     );
     const promoExpiry = await expirePromoCredits(ctx.db);
-    const promoReminders = await remindExpiringPromoCredits(ctx.db);
-    const campaigns = await syncCampaigns(ctx.db, true);
+    const promoReminders = await remindExpiringPromoCredits(ctx);
+    const campaigns = await syncCampaigns(ctx.db, true, ctx);
     // Retention (see the Privacy Notice): measurement keeps its counts but loses the link to the visitor after 25 months;
     // resolved support conversations go after two years.
     const anonymisedEvents =

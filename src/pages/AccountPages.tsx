@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { Bell, CheckCircle2, Download, KeyRound, Loader2, LogOut, MailCheck, MailWarning, ShieldCheck, UserRound } from 'lucide-react';
+import { Bell, CheckCircle2, Download, KeyRound, Loader2, LogOut, Mail, MailCheck, MailWarning, ShieldCheck, UserRound } from 'lucide-react';
+import { EmailCategoryList, Switch } from '../components/EmailPreferences.tsx';
 import { ImageUploadButton } from '../components/ImageUpload.tsx';
 import { CenteredShell as AuthShell } from '../components/CenteredShell.tsx';
 import { Alert, Avatar, Badge, Button, buttonClass, Card, errorMessage, Field, Input, Page, Textarea } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
 import { date, dateTime } from '../lib/format.ts';
-import type { NotificationPrefs, PrivacyStatus } from '../types/mms.ts';
+import type { EmailPreferencesView, NotificationPrefs, PrivacyStatus } from '../types/mms.ts';
 import { isPublisherRole, useSession } from '../lib/session.tsx';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 
@@ -83,6 +84,7 @@ export function AccountPage() {
     { id: 'profile', label: 'Profile' },
     { id: 'password', label: 'Password' },
     { id: 'notifications', label: 'Notifications' },
+    { id: 'email', label: 'Email' },
     { id: 'sessions', label: 'Sessions' },
     { id: 'privacy', label: 'Your data' },
   ];
@@ -169,6 +171,7 @@ export function AccountPage() {
           </SettingsSection>
 
           <NotificationSettings />
+          <EmailSettings />
 
           <SettingsSection id="sessions" icon={<LogOut className="w-4 h-4" />} title="Sessions" description="Lost a phone or used a shared computer? Sign out of MMS PLUS everywhere at once.">
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -191,8 +194,54 @@ const PREF_LABELS: Array<{ key: keyof NotificationPrefs; label: string; hint: st
   { key: 'unlockReceipts', label: 'Unlock receipts', hint: 'A note in your inbox each time you unlock a story.' },
   { key: 'followedCreators', label: 'Writers you follow', hint: 'When someone you follow publishes a new story.' },
   { key: 'campaignUpdates', label: 'Promotions and ads', hint: 'Approval, budget and end-of-campaign updates.' },
-  { key: 'productNews', label: 'News from MMS PLUS by email', hint: 'Occasional product news. Off unless you choose it.' },
 ];
+
+/** Which emails arrive. The same switches as the page the Unsubscribe link in every email opens. */
+function EmailSettings() {
+  const { user, refresh } = useSession();
+  const [view, setView] = useState<EmailPreferencesView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .myEmailPreferences()
+      .then((r) => setView(r.view))
+      .catch((err) => setError(errorMessage(err)));
+  }, []);
+  const save = async (change: Parameters<typeof api.saveMyEmailPreferences>[0]) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.saveMyEmailPreferences(change);
+      setView(r.view);
+      // Keep the session's copy of the preferences in step.
+      await refresh().catch(() => undefined);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!user) return null;
+  return (
+    <SettingsSection
+      id="email"
+      icon={<Mail className="w-4 h-4" />}
+      title="Email"
+      description={`What we send to ${user.email}. Every optional email also has an Unsubscribe link at the bottom.`}
+    >
+      {view ? (
+        <EmailCategoryList view={view} busy={busy} onToggle={(id, on) => save({ set: { [id]: on } })} onPauseAll={(paused) => save({ pauseAll: paused })} />
+      ) : error ? null : (
+        <div className="flex items-center gap-2 text-sm text-ink-3">
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+          Loading your email settings…
+        </div>
+      )}
+      {error && <Alert tone="error">{error}</Alert>}
+    </SettingsSection>
+  );
+}
 
 function NotificationSettings() {
   const { user, setUser } = useSession();
@@ -216,7 +265,7 @@ function NotificationSettings() {
       id="notifications"
       icon={<Bell className="w-4 h-4" />}
       title="Notifications"
-      description="Payment receipts, refunds, payouts and moderation decisions always reach you. Choose the rest."
+      description="What appears under the bell in MMS PLUS. Payment receipts, refunds, payouts and moderation decisions always show."
     >
       <ul className="divide-y divide-line -my-2">
         {PREF_LABELS.map((p) => (
@@ -225,16 +274,7 @@ function NotificationSettings() {
               <div className="text-[14.5px] font-medium text-ink">{p.label}</div>
               <div className="text-[13px] text-ink-3">{p.hint}</div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={prefs[p.key]}
-              aria-label={p.label}
-              onClick={() => toggle(p.key)}
-              className={`relative mt-0.5 w-10 h-6 shrink-0 rounded-full transition-colors cursor-pointer ${prefs[p.key] ? 'bg-positive' : 'bg-line-2'}`}
-            >
-              <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${prefs[p.key] ? 'translate-x-4' : ''}`} />
-            </button>
+            <Switch on={prefs[p.key]} label={p.label} onChange={() => toggle(p.key)} />
           </li>
         ))}
       </ul>
