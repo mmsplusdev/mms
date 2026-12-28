@@ -8,6 +8,15 @@ import { useEffect, useId, useState } from 'react';
 
 const VW = 640;
 const VH = 472;
+/** The earnings card shows what this many reads of the lead story would pay the writer. */
+const EXAMPLE_READS = 1000;
+
+/** ₦160000 → "₦160k". */
+function compactNaira(n: number) {
+  if (n >= 1_000_000) return `₦${+(n / 1_000_000).toFixed(1)}m`;
+  if (n >= 1000) return `₦${+(n / 1000).toFixed(1)}k`;
+  return `₦${n}`;
+}
 
 const LIGHT = {
   sheet: '#FFFDF8',
@@ -142,8 +151,8 @@ export function HeroFrontPage({
 }: {
   /** What a reader pays to unlock the lead story, in credits. */
   storyCredits: number;
-  /** The writer's share of that unlock, already formatted, for example "₦160". */
-  writerShareNaira: string;
+  /** The writer's share of one unlock, in naira. */
+  writerShareNaira: number;
   payoutDay: string;
   className?: string;
 }) {
@@ -349,17 +358,17 @@ export function HeroFrontPage({
         <rect x="454" y="142" width="178" height="106" rx="12" fill={c.payBg} />
       </g>
       <text x="472" y="166" fontFamily={MONO} fontSize="7.5" fontWeight="500" letterSpacing="1.4" fill={c.payLabel}>
-        PAID TO YOU
+        YOUR EARNINGS
       </text>
       <circle cx="608" cy="163" r="10" fill={c.coin} />
       <text x="608" y="167" textAnchor="middle" fontFamily={SANS} fontSize="11" fontWeight="700" fill={c.coinText}>
         ₦
       </text>
       <text x="470" y="206" fontFamily={SERIF} fontSize="36" fill={c.payText} letterSpacing="-0.8">
-        +{writerShareNaira}
+        +{compactNaira(writerShareNaira * EXAMPLE_READS)}
       </text>
-      <text x="472" y="224" fontFamily={SANS} fontSize="9.5" fill={c.payMuted}>
-        Your share of this read
+      <text x="472" y="224" fontFamily={SANS} fontSize="9" fill={c.payMuted}>
+        From {EXAMPLE_READS.toLocaleString('en-NG')} reads at ₦{writerShareNaira.toLocaleString('en-NG')} each
       </text>
       <text x="472" y="238" fontFamily={MONO} fontSize="7.5" letterSpacing="0.8" fill={c.payMuted}>
         PAYOUT · {payoutDay.toUpperCase()}

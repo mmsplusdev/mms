@@ -318,7 +318,7 @@ function Hero() {
           </h1>
           <p className="mt-6 text-[17px] sm:text-[18px] leading-relaxed text-ink-2 dark:text-mist max-w-[34rem] text-pretty">
             MMS Plus is the home for writers, creators, storytellers, journalists and media professionals. Publish your work, build a loyal audience and earn
-            70% as readers subscribe.
+            80% as readers subscribe.
           </p>
           <p className="mt-4 text-[16px] sm:text-[17px] leading-relaxed text-ink-2 dark:text-mist max-w-[34rem] text-pretty">
             For readers, it’s a place to discover compelling stories, trusted journalism and fresh perspectives, while directly supporting the people behind
@@ -335,12 +335,13 @@ function Hero() {
             </Link>
           </div>
         </div>
-        <div className="lg:col-span-7 animate-fade-up [animation-delay:120ms]">
+        {/* On wide screens the art grows into the page's outer margin, so it can be larger without squeezing the text. */}
+        <div className="lg:col-span-7 lg:-mr-[min(96px,calc(max(0px,(100vw_-_1240px)/2)_+_16px))] animate-fade-up [animation-delay:120ms]">
           <div className="relative">
             <div className="absolute -inset-6 bg-[radial-gradient(closest-side,rgb(212_175_55/0.12),transparent)] dark:bg-[radial-gradient(closest-side,rgb(212_175_55/0.14),transparent)]" aria-hidden="true" />
             <HeroFrontPage
               storyCredits={storyCredits}
-              writerShareNaira={naira(writerShare)}
+              writerShareNaira={writerShare}
               payoutDay={settings?.withdrawalDay ?? 'Thursday'}
               className="relative w-full h-auto drop-shadow-[0_24px_48px_rgb(11_25_51/0.12)] dark:drop-shadow-[0_30px_60px_rgb(0_0_0/0.45)]"
             />
