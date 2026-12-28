@@ -5,6 +5,7 @@ import { DailyBars } from '../../components/DailyBars.tsx';
 import { Alert, Button, buttonClass, Card, errorMessage, Page, Skeleton, Stat, Table, Textarea } from '../../components/ui.tsx';
 import { api, ApiError } from '../../lib/api.ts';
 import { dateTime, naira } from '../../lib/format.ts';
+import { useSession } from '../../lib/session.tsx';
 import { useDocumentTitle } from '../../lib/useDocumentTitle.ts';
 import { AD_FORMATS, AD_OBJECTIVES, PLACEMENTS, PROMOTION_OBJECTIVES, type Campaign, type CampaignReport } from '../../types/mms.ts';
 import { BudgetBar, CampaignStatusBadge, goToCheckout, SlotPreview } from './shared.tsx';
@@ -23,6 +24,7 @@ const INVALID_LABEL: Record<string, string> = {
 };
 
 export function CampaignPage() {
+  const { settings } = useSession();
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -48,7 +50,10 @@ export function CampaignPage() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 402 && data) {
         const r = await api.ads.checkout(data.campaign.id);
-        goToCheckout(r.authorizationUrl);
+        if ((await goToCheckout(r, settings?.paystackPublicKey)) === 'cancelled') {
+          setNotice('Checkout closed. Nothing was charged.');
+          load();
+        }
         return;
       }
       setError(errorMessage(err));

@@ -3,6 +3,8 @@ import { Megaphone } from 'lucide-react';
 import { Badge, statusTone } from '../../components/ui.tsx';
 import { CAMPAIGN_STATUS_LABEL, naira } from '../../lib/format.ts';
 import type { AdSlot, Campaign } from '../../types/mms.ts';
+import type { CheckoutStart } from '../../lib/api.ts';
+import { openCheckout } from '../../lib/paystack.ts';
 
 export function CampaignStatusBadge({ status }: { status: Campaign['status'] }) {
   return (
@@ -97,7 +99,10 @@ export function SlotPreview({ slot }: { slot: Pick<AdSlot, 'kind' | 'label' | 'f
   );
 }
 
-/** Sends the browser to Paystack. */
-export function goToCheckout(url: string) {
-  window.location.assign(url);
+/**
+ * Opens Paystack for an advertising payment: the popup when a public key is set, otherwise
+ * Paystack's page. Resolves 'cancelled' if the advertiser closes the popup.
+ */
+export function goToCheckout(start: CheckoutStart, publicKey: string | null | undefined) {
+  return openCheckout(start, { publicKey, callbackPath: '/ads/payment-callback' });
 }

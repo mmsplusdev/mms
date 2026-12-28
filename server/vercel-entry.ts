@@ -7,6 +7,7 @@ import { createApp } from './app.ts';
 import { createContext } from './bootstrap.ts';
 import { loadConfig } from './config.ts';
 import { createPostgresDb } from './db/index.ts';
+import { checkPaystackKeys } from './services/paystack.ts';
 
 /**
  * Vercel Function entry: the whole Express app as one Node.js function.
@@ -17,6 +18,7 @@ if (!config.databaseUrl) {
   throw new Error('DATABASE_URL is not set. Connect a Neon database to this Vercel project.');
 }
 const db = createPostgresDb(config.databaseUrl);
+for (const p of checkPaystackKeys(config.paystackSecretKey, config.paystackPublicKey).problems) console.warn(`[paystack] ${p}`);
 // Lets Fluid Compute close idle connections before an instance is suspended.
 attachDatabasePool(db.pool);
 

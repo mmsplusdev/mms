@@ -128,6 +128,10 @@ export interface PublicSettings {
   /** The private store uses presigned uploads (connected with a store id and OIDC). */
   privateUploadPresigned: boolean;
   paymentsEnabled: boolean;
+  /** Paystack public key for the checkout popup; null means checkout opens on Paystack's page. */
+  paystackPublicKey: string | null;
+  /** Paystack test keys are in use: no real money moves. */
+  paymentsTestMode: boolean;
   uploadsEnabled: boolean;
 }
 
@@ -212,6 +216,13 @@ export interface WithdrawalInput {
   accountName: string;
 }
 
+/** A Paystack checkout the server has started. */
+export interface CheckoutStart {
+  reference: string;
+  authorizationUrl: string;
+  accessCode: string;
+}
+
 export interface EmailPreferencesChange {
   set?: Record<string, boolean>;
   pauseAll?: boolean;
@@ -262,7 +273,7 @@ export const api = {
   // Wallet and payments
   readerDashboard: () => get<ReaderDashboardData>('/reader/dashboard'),
   initiatePayment: (packageId: string, paymentMethod: string) =>
-    post<{ payment: PaymentTransaction; authorizationUrl: string }>('/payments/initiate', { packageId, paymentMethod }),
+    post<{ payment: PaymentTransaction; authorizationUrl: string; accessCode: string; reference: string }>('/payments/initiate', { packageId, paymentMethod }),
   verifyPayment: (reference: string) => post<VerifyPaymentResult>('/payments/verify', { reference }),
   referrals: () => get<ReferralDashboardData>('/referrals/me'),
 
@@ -334,7 +345,7 @@ export const api = {
     addMember: (id: string, email: string, role: 'manager' | 'viewer') => post<{ ok: true }>(`/ads/accounts/${id}/members`, { email, role }),
     removeMember: (id: string, userId: string) => del<{ ok: true }>(`/ads/accounts/${id}/members/${userId}`),
     billing: (id: string) => get<AdBilling>(`/ads/accounts/${id}/billing`),
-    topUp: (id: string, amountNaira: number) => post<{ reference: string; authorizationUrl: string }>(`/ads/accounts/${id}/topup`, { amountNaira }),
+    topUp: (id: string, amountNaira: number) => post<CheckoutStart>(`/ads/accounts/${id}/topup`, { amountNaira }),
     verifyPayment: (reference: string) => post<CampaignPaymentResult>('/ads/payments/verify', { reference }),
     campaigns: (params: { kind?: CampaignKind; account?: string } = {}) => get<{ campaigns: Campaign[] }>(`/ads/campaigns${qs(params)}`),
     campaign: (id: string) => get<{ campaign: Campaign; report: CampaignReport }>(`/ads/campaigns/${id}`),
@@ -343,7 +354,7 @@ export const api = {
     update: (id: string, input: Partial<CampaignInput> & Pick<CampaignInput, 'kind' | 'name' | 'objective' | 'format' | 'placements' | 'budgetNaira'>) =>
       put<{ campaign: Campaign }>(`/ads/campaigns/${id}`, input),
     submit: (id: string) => post<{ campaign: Campaign }>(`/ads/campaigns/${id}/submit`),
-    checkout: (id: string) => post<{ reference: string; authorizationUrl: string }>(`/ads/campaigns/${id}/checkout`),
+    checkout: (id: string) => post<CheckoutStart>(`/ads/campaigns/${id}/checkout`),
     pause: (id: string) => post<{ status: string }>(`/ads/campaigns/${id}/pause`),
     resume: (id: string) => post<{ status: string }>(`/ads/campaigns/${id}/resume`),
     end: (id: string) => post<{ status: string }>(`/ads/campaigns/${id}/end`),

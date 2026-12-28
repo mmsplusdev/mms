@@ -16,6 +16,7 @@ import type {
 } from '../../src/types/mms.ts';
 import { ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
 import type { AuthedRequest } from '../auth.ts';
+import { checkPaystackKeys } from '../services/paystack.ts';
 import { adminAreaGuard, hasPermission } from '../services/roles.ts';
 import { publishMedia } from './media.ts';
 import type { AppContext } from '../context.ts';
@@ -165,9 +166,17 @@ export function createAdminRouter(ctx: AppContext): Router {
               (SELECT COUNT(*) FROM data_requests WHERE status = 'open' AND kind = 'deletion')::int AS privacy`
     ))!;
 
+    const paystackKeys = checkPaystackKeys(ctx.config.paystackSecretKey, ctx.config.paystackPublicKey);
     const data: AdminOverviewData = {
       settings: toAdminSettings(settings),
-      integrations: { paystack: ctx.paystack.configured, email: ctx.email.configured, uploads: Boolean(ctx.config.blobToken) },
+      integrations: {
+        paystack: ctx.paystack.configured,
+        paystackMode: paystackKeys.mode,
+        paystackPopup: Boolean(paystackKeys.publicKey),
+        paystackProblems: paystackKeys.problems,
+        email: ctx.email.configured,
+        uploads: Boolean(ctx.config.blobToken),
+      },
       kpis: {
         totalCreditsPurchased: credit.purchased,
         totalPromoCreditsGranted: credit.promo,

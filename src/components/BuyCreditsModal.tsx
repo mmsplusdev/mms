@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, CreditCard, Landmark, Lock, ShieldCheck, Smartphone } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { openCheckout, preloadCheckout } from '../lib/paystack.ts';
 import { naira } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
 import type { CreditPackage } from '../types/mms.ts';
@@ -21,10 +22,13 @@ export function BuyCreditsModal() {
   const [method, setMethod] = useState('any');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!buyCreditsOpen) return;
     setError(null);
+    setNotice(null);
+    preloadCheckout(settings?.paystackPublicKey);
     api
       .packages()
       .then((r) => {
@@ -32,16 +36,20 @@ export function BuyCreditsModal() {
         setSelected((s) => s ?? r.packages[1]?.id ?? r.packages[0]?.id ?? null);
       })
       .catch((err) => setError(errorMessage(err)));
-  }, [buyCreditsOpen]);
+  }, [buyCreditsOpen, settings?.paystackPublicKey]);
 
   const pay = async () => {
     if (!selected) return;
     setBusy(true);
     setError(null);
     try {
-      const { authorizationUrl } = await api.initiatePayment(selected, method);
-      // Paystack sends the reader back to /payments/callback?reference=… when done.
-      window.location.assign(authorizationUrl);
+      const start = await api.initiatePayment(selected, method);
+      // Paystack's popup (or its own page) hands the reader to /payments/callback?reference=… when done.
+      const outcome = await openCheckout(start, { publicKey: settings?.paystackPublicKey, callbackPath: '/payments/callback' });
+      if (outcome === 'cancelled') {
+        setBusy(false);
+        setNotice('Checkout closed. Nothing was charged. Pick a package to try again.');
+      }
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
@@ -66,6 +74,16 @@ export function BuyCreditsModal() {
       {settings && !settings.paymentsEnabled && (
         <Alert tone="warning" className="mb-5">
           Online payments aren’t switched on yet. Please check back soon.
+        </Alert>
+      )}
+      {settings?.paymentsEnabled && settings.paymentsTestMode && (
+        <Alert tone="info" className="mb-5">
+          Test mode: payments use Paystack test cards and no real money moves.
+        </Alert>
+      )}
+      {notice && (
+        <Alert tone="info" className="mb-5">
+          {notice}
         </Alert>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -167,7 +185,7 @@ export function BuyCreditsModal() {
                   )}
                 </div>
                 <div className="mt-1 inline-flex items-center gap-1.5 text-xs text-ink-3">
-                  <Lock className="w-3 h-3" /> You’ll finish on Paystack’s secure page. Credits arrive as soon as Paystack confirms.
+                  <Lock className="w-3 h-3" /> {settings?.paystackPublicKey ? 'Paystack’s secure checkout opens over this page.' : 'You’ll finish on Paystack’s secure page.'} Credits arrive as soon as Paystack confirms.
                 </div>
               </div>
             ) : (

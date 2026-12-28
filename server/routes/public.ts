@@ -4,6 +4,7 @@ import type { CreditPackage, ReferralDashboardData, UserRole } from '../../src/t
 import { type AuthedRequest, requireAuth } from '../auth.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, naira } from '../http.ts';
+import { checkPaystackKeys } from '../services/paystack.ts';
 import { getSettings } from '../services/settings.ts';
 import { privateStoreMode } from '../services/media.ts';
 
@@ -68,6 +69,9 @@ export function createPublicRouter(ctx: AppContext): Router {
       privateMediaEnabled: privateStoreMode(ctx) !== null,
       privateUploadPresigned: privateStoreMode(ctx) === 'oidc',
       paymentsEnabled: ctx.paystack.configured,
+      // The popup needs the public key; without one, checkout opens on Paystack's own page.
+      paystackPublicKey: ctx.paystack.configured ? checkPaystackKeys(ctx.config.paystackSecretKey, ctx.config.paystackPublicKey).publicKey : null,
+      paymentsTestMode: ctx.paystack.configured && checkPaystackKeys(ctx.config.paystackSecretKey, ctx.config.paystackPublicKey).mode === 'test',
       uploadsEnabled: Boolean(ctx.config.blobToken),
     });
   });

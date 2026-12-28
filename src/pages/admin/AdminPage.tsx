@@ -433,11 +433,18 @@ export function AdminPage() {
 
 function Overview({ data, openFraud, onOpen, can }: { data: AdminOverviewData; openFraud: number; onOpen: (t: Tab) => void; can: (needs: Permission[]) => boolean }) {
   const k = data.kpis;
-  const integrations = [
+  const ps = data.integrations;
+  const integrations: Array<{ name: string; ok: boolean; fix: string; detail?: string; problems?: string[] }> = [
     {
       name: 'Paystack payments & payouts',
-      ok: data.integrations.paystack,
+      ok: ps.paystack && ps.paystackProblems.length === 0,
       fix: 'Set PAYSTACK_SECRET_KEY and the webhook URL.',
+      detail: ps.paystack
+        ? `${ps.paystackMode === 'live' ? 'Live mode: real payments.' : ps.paystackMode === 'test' ? 'Test mode: no real money moves.' : 'Connected.'} ${
+            ps.paystackPopup ? 'Checkout opens as a popup on the site.' : 'Checkout opens on Paystack’s page (add PAYSTACK_PUBLIC_KEY for the popup).'
+          }`
+        : undefined,
+      problems: ps.paystackProblems,
     },
     {
       name: 'Email (Resend)',
@@ -671,7 +678,12 @@ function Overview({ data, openFraud, onOpen, can }: { data: AdminOverviewData; o
                 {i.ok ? <CheckCircle2 className="w-4 h-4 text-positive" aria-hidden="true" /> : <XCircle className="w-4 h-4 text-negative" aria-hidden="true" />}
                 <span className="text-sm font-semibold text-ink">{i.name}</span>
               </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-ink-3">{i.ok ? 'Connected and working.' : `Not set up. ${i.fix}`}</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-ink-3">{i.detail ?? (i.ok ? 'Connected and working.' : `Not set up. ${i.fix}`)}</p>
+              {i.problems?.map((p) => (
+                <p key={p} className="mt-1.5 text-xs leading-relaxed text-negative">
+                  {p}
+                </p>
+              ))}
             </Card>
           ))}
         </div>

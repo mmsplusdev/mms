@@ -150,7 +150,9 @@ export function CampaignEditorPage() {
       } catch (err) {
         if (err instanceof ApiError && err.status === 402) {
           const r = await api.ads.checkout(c.id);
-          goToCheckout(r.authorizationUrl);
+          if ((await goToCheckout(r, settings?.paystackPublicKey)) === 'cancelled') {
+            navigate(`/ads/campaigns/${c.id}`, { state: { notice: 'Saved. Checkout was closed, so nothing was charged. Pay from here when you are ready.' } });
+          }
           return;
         }
         throw err;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import { createPostgresDb } from '../server/db/index.ts';
 import { migrate } from '../server/db/migrations.ts';
+import { ensureAdmins, parseAdminEmails } from '../server/services/admin-seed.ts';
 import { securityHeaders } from '../server/security-headers.ts';
 import { seedDemoData } from '../server/seed/demo.ts';
 
@@ -37,6 +38,12 @@ async function prepareDatabase() {
   try {
     const applied = await migrate(db, (m) => console.log(`[build] ${m}`));
     console.log(applied.length ? `[build] Applied ${applied.length} migration(s)` : '[build] Database schema is up to date');
+    // Super admins named in ADMIN_EMAILS. Only counts are logged, never the addresses.
+    const admins = parseAdminEmails(process.env.ADMIN_EMAILS);
+    if (admins.length) {
+      const r = await ensureAdmins(db, admins, { initialPassword: process.env.ADMIN_INITIAL_PASSWORD });
+      console.log(`[build] Super admins from ADMIN_EMAILS: ${r.created} created, ${r.promoted} promoted, ${r.unchanged} already set up`);
+    }
     if (process.env.SEED_DEMO_DATA === 'true') {
       if (env === 'production') {
         console.warn('[build] SEED_DEMO_DATA is ignored in production.');

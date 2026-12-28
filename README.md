@@ -62,10 +62,11 @@ The project deploys as static files plus one Node function for `/api`, using `np
 4. **Set environment variables** (see `.env.example` for all of them):
    - `SESSION_SECRET`: `openssl rand -base64 48`
    - `CRON_SECRET`: `openssl rand -hex 24`
-   - `PAYSTACK_SECRET_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`, and optionally `EMAIL_REPLY_TO` (a support inbox for replies)
+   - `PAYSTACK_SECRET_KEY` and `PAYSTACK_PUBLIC_KEY` (a matching pair: both test or both live), `RESEND_API_KEY`, `EMAIL_FROM`, and optionally `EMAIL_REPLY_TO` (a support inbox for replies)
+   - `ADMIN_EMAILS`: comma-separated addresses that become super admins on each production build (store it as a Secret; it never goes in the repository). Missing accounts are created with `ADMIN_INITIAL_PASSWORD` if you set one, otherwise their owners use “Forgot password”.
    - `APP_URL`: your public address, for example `https://www.mmsplus.online`
    - For a Preview with sample data only: `SEED_DEMO_DATA=true` and `DEMO_PASSWORD` (sample accounts sign in with email and password like anyone else)
-5. **Deploy**, then create your admin account against the production database:
+5. **Deploy.** Accounts in `ADMIN_EMAILS` become super admins during the build. To create one by hand instead, run this against the production database:
    ```bash
    DATABASE_URL="<production connection string>" npm run admin:create
    ```

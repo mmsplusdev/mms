@@ -46,7 +46,7 @@ export async function initiatePurchase(
   user: { id: string; email: string; name: string },
   packageId: string,
   method: string
-): Promise<{ payment: PaymentTransaction; authorizationUrl: string }> {
+): Promise<{ payment: PaymentTransaction; authorizationUrl: string; accessCode: string; reference: string }> {
   if (!ctx.paystack.configured) {
     throw new HttpError(503, 'Card and bank payments are not switched on yet. Please try again later.');
   }
@@ -83,7 +83,7 @@ export async function initiatePurchase(
     });
     await ctx.db.query('UPDATE payment_transactions SET authorization_url = $1 WHERE id = $2', [init.authorizationUrl, id]);
     const row = (await ctx.db.one<PaymentRow>(`${PAYMENT_SELECT} WHERE p.id = $1`, [id]))!;
-    return { payment: toPaymentDto(row), authorizationUrl: init.authorizationUrl };
+    return { payment: toPaymentDto(row), authorizationUrl: init.authorizationUrl, accessCode: init.accessCode, reference: ref };
   } catch (err) {
     await ctx.db.query(
       "UPDATE payment_transactions SET status = 'failed', failure_reason = $1 WHERE id = $2",

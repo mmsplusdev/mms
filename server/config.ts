@@ -11,6 +11,8 @@ export interface AppConfig {
   sessionSecret: string;
   databaseUrl: string | null;
   paystackSecretKey: string | null;
+  /** Paystack public key (pk_…). Safe to send to browsers; opens the checkout popup. */
+  paystackPublicKey: string | null;
   resendApiKey: string | null;
   emailFrom: string;
   /** Where replies to our emails go, such as a support inbox. */
@@ -62,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionSecret: sessionSecret ?? 'local-development-session-secret-not-for-production',
     databaseUrl: clean(env.DATABASE_URL) ?? clean(env.POSTGRES_URL),
     paystackSecretKey: clean(env.PAYSTACK_SECRET_KEY),
+    paystackPublicKey: clean(env.PAYSTACK_PUBLIC_KEY),
     resendApiKey: clean(env.RESEND_API_KEY),
     emailFrom: clean(env.EMAIL_FROM) ?? 'MMS PLUS <no-reply@mmsplus.online>',
     emailReplyTo: clean(env.EMAIL_REPLY_TO),

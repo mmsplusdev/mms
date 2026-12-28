@@ -223,7 +223,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
         metadata: { userId: user.id, adAccountId: accountId, campaignId, purpose: 'advertising' },
       });
       await ctx.db.query('UPDATE campaign_payments SET authorization_url = $1 WHERE id = $2', [init.authorizationUrl, id]);
-      return { reference: ref, authorizationUrl: init.authorizationUrl };
+      return { reference: ref, authorizationUrl: init.authorizationUrl, accessCode: init.accessCode };
     } catch (err) {
       await ctx.db.query("UPDATE campaign_payments SET status = 'failed', failure_reason = $1 WHERE id = $2", [
         err instanceof Error ? err.message.slice(0, 300) : 'Could not start payment',

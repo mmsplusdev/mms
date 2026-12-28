@@ -250,6 +250,7 @@ function BusinessSignup({ onCreated }: { onCreated: () => void }) {
 }
 
 function BillingPanel({ accounts }: { accounts: AdAccount[] }) {
+  const { settings } = useSession();
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? '');
   const [billing, setBilling] = useState<AdBilling | null>(null);
   const [amount, setAmount] = useState('10000');
@@ -273,7 +274,7 @@ function BillingPanel({ accounts }: { accounts: AdAccount[] }) {
     setError(null);
     try {
       const r = await api.ads.topUp(accountId, Number(amount));
-      goToCheckout(r.authorizationUrl);
+      if ((await goToCheckout(r, settings?.paystackPublicKey)) === 'cancelled') setBusy(false);
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

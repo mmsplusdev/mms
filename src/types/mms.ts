@@ -524,6 +524,10 @@ export interface AdminOverviewData {
   settings: AdminSettings;
   integrations: {
     paystack: boolean;
+    paystackMode: 'test' | 'live' | null;
+    /** A matching public key is set, so checkout opens as a popup on the site. */
+    paystackPopup: boolean;
+    paystackProblems: string[];
     email: boolean;
     uploads: boolean;
   };

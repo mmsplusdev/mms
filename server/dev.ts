@@ -8,6 +8,7 @@ import { loadConfig } from './config.ts';
 import { createPgliteDb, createPostgresDb, type Db } from './db/index.ts';
 import { migrate } from './db/migrations.ts';
 import { loadEnvFiles } from './env.ts';
+import { checkPaystackKeys } from './services/paystack.ts';
 import { seedDemoData } from './seed/demo.ts';
 
 /**
@@ -67,6 +68,7 @@ async function main() {
   const server = express().use(app).listen(port, () => {
     console.log(`[dev] MMS PLUS running on http://localhost:${port}`);
     if (!config.paystackSecretKey) console.log('[dev] PAYSTACK_SECRET_KEY not set: buying credits is disabled');
+    for (const p of checkPaystackKeys(config.paystackSecretKey, config.paystackPublicKey).problems) console.warn(`[dev] Paystack: ${p}`);
     if (!config.resendApiKey) console.log('[dev] RESEND_API_KEY not set: emails are printed here instead of sent');
   });
 

@@ -37,7 +37,7 @@ export interface PaystackTransfer {
 
 export interface PaystackClient {
   readonly configured: boolean;
-  initializeTransaction(input: InitializeInput): Promise<{ authorizationUrl: string; reference: string }>;
+  initializeTransaction(input: InitializeInput): Promise<{ authorizationUrl: string; accessCode: string; reference: string }>;
   verifyTransaction(reference: string): Promise<PaystackTransaction>;
   listBanks(): Promise<Array<{ name: string; code: string }>>;
   resolveAccount(accountNumber: string, bankCode: string): Promise<{ accountName: string; accountNumber: string }>;
@@ -48,6 +48,50 @@ export interface PaystackClient {
 }
 
 const BASE_URL = 'https://api.paystack.co';
+
+export interface PaystackKeyCheck {
+  /** Test or live, from the secret key. */
+  mode: 'test' | 'live' | null;
+  /** The secret key, unless the variable holds something that can never work (a public key). */
+  secretKey: string | null;
+  /** The public key, only when it is a pk_ key in the same mode as the secret key: safe to hand to browsers. */
+  publicKey: string | null;
+  /** Set-up mistakes for the admin overview and the server log. */
+  problems: string[];
+}
+
+const modeOf = (key: string, prefix: 'sk' | 'pk') => (key.startsWith(`${prefix}_live_`) ? 'live' : key.startsWith(`${prefix}_test_`) ? 'test' : null);
+
+/**
+ * Checks the two Paystack keys belong together. The secret key (sk_…) stays on the server and does
+ * all the work; the public key (pk_…) only opens Paystack's checkout popup in the browser.
+ */
+export function checkPaystackKeys(secret: string | null, publicKey: string | null): PaystackKeyCheck {
+  const problems: string[] = [];
+  let secretKey = secret;
+  let pub = publicKey;
+  if (secret && secret.startsWith('pk_')) {
+    problems.push('PAYSTACK_SECRET_KEY holds a public key (pk_…). Put the secret key (sk_…) there.');
+    secretKey = null;
+  } else if (secret && !modeOf(secret, 'sk')) {
+    problems.push('PAYSTACK_SECRET_KEY does not look like a Paystack secret key (sk_test_… or sk_live_…).');
+  }
+  if (publicKey && publicKey.startsWith('sk_')) {
+    // Never send this to a browser.
+    problems.push('PAYSTACK_PUBLIC_KEY holds a secret key. Replace it with the public key (pk_…) and roll the secret key in Paystack.');
+    pub = null;
+  } else if (publicKey && !modeOf(publicKey, 'pk')) {
+    problems.push('PAYSTACK_PUBLIC_KEY does not look like a Paystack public key (pk_test_… or pk_live_…).');
+    pub = null;
+  }
+  const mode = secretKey ? modeOf(secretKey, 'sk') : null;
+  if (mode && pub && modeOf(pub, 'pk') !== mode) {
+    problems.push(`The secret key is a ${mode} key but the public key is a ${modeOf(pub, 'pk')} key. Use both keys from the same Paystack mode.`);
+    pub = null;
+  }
+  if (!secretKey) pub = null;
+  return { mode, secretKey, publicKey: pub, problems };
+}
 
 export function createPaystackClient(secretKey: string | null, fetchImpl: typeof fetch = fetch): PaystackClient {
   let bankCache: { at: number; banks: Array<{ name: string; code: string }> } | null = null;
@@ -84,7 +128,7 @@ export function createPaystackClient(secretKey: string | null, fetchImpl: typeof
     configured: Boolean(secretKey),
 
     async initializeTransaction(input) {
-      const data = await call<{ authorization_url: string; reference: string }>('POST', '/transaction/initialize', {
+      const data = await call<{ authorization_url: string; access_code: string; reference: string }>('POST', '/transaction/initialize', {
         email: input.email,
         amount: input.amountKobo,
         currency: 'NGN',
@@ -93,7 +137,7 @@ export function createPaystackClient(secretKey: string | null, fetchImpl: typeof
         channels: input.channels,
         metadata: input.metadata,
       });
-      return { authorizationUrl: data.authorization_url, reference: data.reference };
+      return { authorizationUrl: data.authorization_url, accessCode: data.access_code, reference: data.reference };
     },
 
     async verifyTransaction(reference) {
