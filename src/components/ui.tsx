@@ -271,6 +271,7 @@ export function Modal({
   children,
   width = 'max-w-lg',
   bare = false,
+  footer,
 }: {
   open: boolean;
   onClose: () => void;
@@ -279,6 +280,8 @@ export function Modal({
   width?: string;
   /** Render children edge to edge, without the title bar (the title is still announced). */
   bare?: boolean;
+  /** Pinned below the body. The dialog then never grows past the screen: only the body scrolls. */
+  footer?: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const backdrop = useBackdropClose(onClose);
@@ -306,7 +309,9 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`relative w-full ${width} my-auto rounded-2xl bg-surface border border-line shadow-[0_30px_80px_-20px_rgb(5_11_22/0.55)] focus:outline-none animate-fade-up overflow-hidden`}
+        className={`relative w-full ${width} my-auto rounded-2xl bg-surface border border-line shadow-[0_30px_80px_-20px_rgb(5_11_22/0.55)] focus:outline-none animate-fade-up overflow-hidden ${
+          footer && !bare ? 'flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)]' : ''
+        }`}
       >
         {bare ? (
           <>
@@ -317,13 +322,20 @@ export function Modal({
           </>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-4 border-b border-line">
-              <h2 className="text-[22px] font-medium text-ink">{title}</h2>
+            <div className={`flex items-center justify-between gap-3 px-6 border-b border-line ${footer ? 'shrink-0 pt-4 pb-3.5' : 'pt-5 pb-4'}`}>
+              <h2 className={`${footer ? 'text-[20px] sm:text-[22px]' : 'text-[22px]'} font-medium text-ink`}>{title}</h2>
               <button type="button" onClick={onClose} aria-label="Close" className="p-2 -mr-2 rounded-md text-ink-3 hover:text-ink hover:bg-surface-2 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-6">{children}</div>
+            {footer ? (
+              <>
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:p-6">{children}</div>
+                <div className="shrink-0 border-t border-line bg-surface-2/60 px-5 sm:px-6 py-3.5">{footer}</div>
+              </>
+            ) : (
+              <div className="p-6">{children}</div>
+            )}
           </>
         )}
       </div>
