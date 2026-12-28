@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { ArrowRight, BookOpenCheck, Coins, Gift, Hash, Landmark, RotateCcw, Search, Users, X } from 'lucide-react';
 import { ArticleCard } from '../components/ArticleCard.tsx';
 import { SponsoredSlot } from '../components/story/Engagement.tsx';
-import { HeroChart } from '../components/art/HeroChart.tsx';
+import { HeroFrontPage } from '../components/art/HeroFrontPage.tsx';
 import { CoverArt } from '../components/art/CoverArt.tsx';
 import { SpotPayout, SpotTopUp, SpotUnlock } from '../components/art/Spots.tsx';
 import { Alert, Button, buttonClass, EmptyState, errorMessage, Skeleton } from '../components/ui.tsx';
@@ -13,6 +13,7 @@ import { COVERAGE_AREAS, coverageLabel } from '../lib/coverage.ts';
 import { greeting, longDate, naira } from '../lib/format.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import { useSession } from '../lib/session.tsx';
+import { CREATOR_REVENUE_SHARE } from '../lib/walletEngine.ts';
 import { ARTICLE_CATEGORIES, CONTENT_TYPES, type ArticleCategory, type ArticleSummary, type ContentType } from '../types/mms.ts';
 
 const PAGE_SIZE = 12;
@@ -299,7 +300,10 @@ function Chip({ active, onClick, children, dot, small = false }: { active: boole
 }
 
 function Hero() {
-  const { openAuth } = useSession();
+  const { openAuth, settings } = useSession();
+  // The lead story in the illustration is a special report, priced as the admin set it.
+  const storyCredits = settings?.categoryCredits['Special reports'] ?? 20;
+  const writerShare = Math.round(storyCredits * (settings?.creditValueNaira ?? 10) * CREATOR_REVENUE_SHARE);
   return (
     <section className="grain relative overflow-hidden border-b border-line bg-[linear-gradient(180deg,#ffffff_0%,#fbf9f4_55%,var(--color-canvas)_100%)] text-ink dark:border-transparent dark:bg-none dark:bg-midnight dark:text-paper">
       <div
@@ -334,7 +338,12 @@ function Hero() {
         <div className="lg:col-span-7 animate-fade-up [animation-delay:120ms]">
           <div className="relative">
             <div className="absolute -inset-6 bg-[radial-gradient(closest-side,rgb(212_175_55/0.12),transparent)] dark:bg-[radial-gradient(closest-side,rgb(212_175_55/0.14),transparent)]" aria-hidden="true" />
-            <HeroChart className="relative w-full h-auto drop-shadow-[0_24px_48px_rgb(11_25_51/0.14)] dark:drop-shadow-[0_30px_60px_rgb(0_0_0/0.45)]" />
+            <HeroFrontPage
+              storyCredits={storyCredits}
+              writerShareNaira={naira(writerShare)}
+              payoutDay={settings?.withdrawalDay ?? 'Thursday'}
+              className="relative w-full h-auto drop-shadow-[0_24px_48px_rgb(11_25_51/0.12)] dark:drop-shadow-[0_30px_60px_rgb(0_0_0/0.45)]"
+            />
           </div>
         </div>
       </div>
