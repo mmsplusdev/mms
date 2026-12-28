@@ -88,7 +88,7 @@ export function CatalogPage() {
 
   return (
     <>
-      {browsing && !loading && !user && <Hero total={browsing && articles ? total : null} />}
+      {browsing && !loading && !user && <Hero />}
       {browsing && !loading && !user && <FactStrip minCredits={minCredits} creditValue={creditValue} />}
       {browsing && user && <Greeting />}
       {!browsing && (
@@ -147,7 +147,7 @@ export function CatalogPage() {
         )}
 
         {/* Filters and grid */}
-        <section aria-label="Stories" className={browsing ? 'pt-16' : 'pt-2'}>
+        <section id="stories" aria-label="Stories" className={`scroll-mt-16 ${browsing ? 'pt-16' : 'pt-2'}`}>
           <div className="sticky top-16 z-20 -mx-5 sm:-mx-8 px-5 sm:px-8 py-3 bg-canvas/90 backdrop-blur-md">
             <div className="flex flex-col md:flex-row md:items-center gap-3">
               <label className="relative md:w-72 shrink-0">
@@ -293,9 +293,8 @@ function Chip({ active, onClick, children, dot, small = false }: { active: boole
   );
 }
 
-function Hero({ total }: { total: number | null }) {
-  const { openAuth, settings } = useSession();
-  const minCredits = settings ? Math.min(...Object.values(settings.categoryCredits)) : null;
+function Hero() {
+  const { openAuth } = useSession();
   return (
     <section className="grain relative overflow-hidden border-b border-line bg-[linear-gradient(180deg,#ffffff_0%,#fbf9f4_55%,var(--color-canvas)_100%)] text-ink dark:border-transparent dark:bg-none dark:bg-midnight dark:text-paper">
       <div
@@ -304,37 +303,28 @@ function Hero({ total }: { total: number | null }) {
       />
       <div className="relative max-w-page mx-auto px-5 sm:px-8 pt-14 pb-16 lg:pt-20 lg:pb-24 grid lg:grid-cols-12 gap-12 lg:gap-10 items-center">
         <div className="lg:col-span-5 animate-fade-up">
-          <div className="eyebrow text-brass-ink dark:text-gold-light">Maritime · Trade · Business intelligence</div>
+          <div className="eyebrow text-brass-ink dark:text-gold-light">Welcome to MMS Plus</div>
           <h1 className="mt-6 text-[44px] sm:text-[58px] lg:text-[64px] leading-[0.98] font-normal tracking-[-0.025em] text-balance text-ink dark:text-paper">
-            Know the trade <em className="text-brass-ink dark:text-gold-light">before</em> it docks.
+            Your voice has value. <em className="text-brass-ink dark:text-gold-light">Get paid for it.</em>
           </h1>
           <p className="mt-6 text-[17px] sm:text-[18px] leading-relaxed text-ink-2 dark:text-mist max-w-[34rem] text-pretty">
-            Research, special reports and opinion on West Africa’s ports, shipping, customs and trade. Read a free preview of every story, then unlock only
-            the ones you need. No subscription.
+            MMS Plus is the home for writers, creators, storytellers, journalists and media professionals. Publish your work, build a loyal audience and earn
+            70% as readers subscribe.
           </p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            <Button variant="gold" size="lg" onClick={() => openAuth('register', 'reader')}>
-              Start reading
+          <p className="mt-4 text-[16px] sm:text-[17px] leading-relaxed text-ink-2 dark:text-mist max-w-[34rem] text-pretty">
+            For readers, it’s a place to discover compelling stories, trusted journalism and fresh perspectives, while directly supporting the people behind
+            them.
+          </p>
+          <div className="mt-9 text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-3 dark:text-mist/80">Create and Monetize</div>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <Button variant="gold" size="lg" onClick={() => openAuth('register', 'creator')}>
+              Start Creating
               <ArrowRight className="w-4 h-4" />
             </Button>
-            <Link to="/#how-it-works" className={buttonClass('secondary', 'lg', 'dark:bg-transparent dark:text-paper dark:border-white/25 dark:hover:bg-white/10')}>
-              How pay-per-read works
+            <Link to="/#stories" className={buttonClass('secondary', 'lg', 'dark:bg-transparent dark:text-paper dark:border-white/25 dark:hover:bg-white/10')}>
+              Explore Stories
             </Link>
           </div>
-          {settings && minCredits !== null && (
-            <p className="mt-5 text-[13px] text-ink-3 dark:text-mist/80">
-              1 credit = {naira(settings.creditValueNaira)} · stories from {minCredits} credits ({naira(minCredits * settings.creditValueNaira)})
-            </p>
-          )}
-          <dl className="mt-12 grid grid-cols-3 max-w-md border-t border-line dark:border-white/12 pt-6">
-            {total ? (
-              <HeroStat label="Stories published" value={String(total)} />
-            ) : (
-              <HeroStat label="Stories from" value={settings && minCredits !== null ? naira(minCredits * settings.creditValueNaira) : '—'} />
-            )}
-            <HeroStat label="To the writer" value="80%" />
-            <HeroStat label="Writer payouts" value={settings?.withdrawalDay ?? 'Thursday'} small />
-          </dl>
         </div>
         <div className="lg:col-span-7 animate-fade-up [animation-delay:120ms]">
           <div className="relative">
@@ -344,15 +334,6 @@ function Hero({ total }: { total: number | null }) {
         </div>
       </div>
     </section>
-  );
-}
-
-function HeroStat({ label, value, small }: { label: string; value: string; small?: boolean }) {
-  return (
-    <div>
-      <dt className="text-[12px] text-ink-3 dark:text-mist/80">{label}</dt>
-      <dd className={`mt-1 font-serif ${small ? 'text-[22px]' : 'text-[28px]'} leading-none text-ink dark:text-paper`}>{value}</dd>
-    </div>
   );
 }
 
