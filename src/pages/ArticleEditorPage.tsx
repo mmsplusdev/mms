@@ -8,6 +8,7 @@ import { MarkdownEditor } from '../components/MarkdownEditor.tsx';
 import { formatBytes, formatDuration, MediaUploadButton } from '../components/MediaUpload.tsx';
 import { Alert, Badge, Button, buttonClass, Card, errorMessage, Field, Input, Page, Select, Skeleton, statusTone, Textarea } from '../components/ui.tsx';
 import { getCategoryTheme } from '../lib/categoryTheme.ts';
+import { COVERAGE_AREAS, coverageLabel } from '../lib/coverage.ts';
 import { api, type ArticleInput } from '../lib/api.ts';
 import { ARTICLE_STATUS_LABEL, naira } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
@@ -455,13 +456,13 @@ function TagEditor({ tags, onChange }: { tags: string[]; onChange: (t: string[])
     setDraft('');
   };
   return (
-    <Field label="Tags" hint="Up to 8. Readers browse stories by tag, for example lekki-port or afcfta.">
+    <Field label="Tags" hint="Up to 8. Pick the sector this story belongs to, so readers find it there, then add your own topics, for example lekki-port.">
       {(fid) => (
         <div>
           <div className="flex flex-wrap gap-1.5 empty:hidden mb-2">
             {tags.map((t) => (
               <span key={t} className="inline-flex items-center gap-1 rounded-full bg-surface-2 pl-2.5 pr-1 py-0.5 text-[12.5px] text-ink-2">
-                #{t}
+                {coverageLabel(t) ?? `#${t}`}
                 <button type="button" onClick={() => onChange(tags.filter((x) => x !== t))} aria-label={`Remove tag ${t}`} className="p-0.5 rounded-full hover:bg-surface-3 cursor-pointer">
                   <X className="w-3 h-3" />
                 </button>
@@ -482,6 +483,20 @@ function TagEditor({ tags, onChange }: { tags: string[]; onChange: (t: string[])
             onBlur={add}
             placeholder={tags.length >= 8 ? 'Eight tags is the limit' : 'Type a tag and press Enter'}
           />
+          {tags.length < 8 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Add a sector">
+              {COVERAGE_AREAS.filter((a) => !tags.includes(a.tag)).map((a) => (
+                <button
+                  key={a.tag}
+                  type="button"
+                  onClick={() => onChange([...tags, a.tag])}
+                  className="rounded-full border border-line-2 px-2.5 py-0.5 text-[12px] text-ink-2 hover:border-ink-4 hover:text-ink cursor-pointer"
+                >
+                  + {a.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </Field>

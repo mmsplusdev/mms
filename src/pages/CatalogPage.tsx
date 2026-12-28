@@ -9,6 +9,7 @@ import { SpotPayout, SpotTopUp, SpotUnlock } from '../components/art/Spots.tsx';
 import { Alert, Button, buttonClass, EmptyState, errorMessage, Skeleton } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
 import { getCategoryTheme } from '../lib/categoryTheme.ts';
+import { COVERAGE_AREAS, coverageLabel } from '../lib/coverage.ts';
 import { greeting, longDate, naira } from '../lib/format.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import { useSession } from '../lib/session.tsx';
@@ -195,8 +196,8 @@ export function CatalogPage() {
               )}
               {tag && (
                 <Chip small active onClick={() => update({ tag: '' })}>
-                  <Hash className="w-3.5 h-3.5" />
-                  {tag}
+                  {coverageLabel(tag) ? null : <Hash className="w-3.5 h-3.5" />}
+                  {coverageLabel(tag) ?? tag}
                   <X className="w-3.5 h-3.5" aria-label="Remove tag filter" />
                 </Chip>
               )}
@@ -239,7 +240,11 @@ export function CatalogPage() {
                   </Button>
                 }
               >
-                {following ? 'Follow writers from their stories or profile pages to see their work here.' : 'Try another word, a port or a company, or browse a different section.'}
+                {following
+                  ? 'Follow writers from their stories or profile pages to see their work here.'
+                  : tag && coverageLabel(tag) && !q
+                    ? `Nothing in ${coverageLabel(tag)} yet. Writers file a story here by picking the sector when they publish.`
+                    : 'Try another word, a name or a company, or browse a different section.'}
               </EmptyState>
             ) : (
               <>
@@ -422,8 +427,9 @@ function ResultsHeader({
   const { settings } = useSession();
   const t = category ? getCategoryTheme(category) : null;
   const format = type ? CONTENT_TYPES.find((x) => x.id === type)! : null;
-  const eyebrow = category ? 'Section' : tag ? 'Topic' : following ? 'Following' : format ? 'Format' : free ? 'Free to read' : 'Search';
-  const title = category ? t!.short : tag ? `#${tag}` : following ? 'Writers you follow' : format ? format.plural : free ? 'Free stories' : `“${q}”`;
+  const sector = tag ? coverageLabel(tag) : null;
+  const eyebrow = category ? 'Section' : tag ? (sector ? 'Sector' : 'Topic') : following ? 'Following' : format ? 'Format' : free ? 'Free to read' : 'Search';
+  const title = category ? t!.short : tag ? (sector ?? `#${tag}`) : following ? 'Writers you follow' : format ? format.plural : free ? 'Free stories' : `“${q}”`;
   const count = total === null ? 'Loading…' : `${total} ${total === 1 ? 'story' : 'stories'}${q ? ` match “${q}”` : ''}.`;
   return (
     <section className="border-b border-line bg-surface">
@@ -479,6 +485,21 @@ function Sections() {
           );
         })}
       </div>
+      <div className="mt-8 flex flex-wrap items-center gap-2">
+        <span className="eyebrow text-ink-3 mr-1.5">Coverage</span>
+        {COVERAGE_AREAS.map((a) => (
+          <Link
+            key={a.tag}
+            to={`/?tag=${a.tag}`}
+            className="rounded-full border border-line-2 bg-surface px-3 py-1.5 text-[13px] font-medium text-ink-2 hover:border-ink-4 hover:text-ink transition-colors"
+          >
+            {a.label}
+          </Link>
+        ))}
+        <Link to="/about#coverage" className="ml-1 inline-flex items-center gap-1 text-[13px] font-medium text-brass-ink hover:text-ink">
+          About our coverage <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
+      </div>
     </section>
   );
 }
@@ -516,7 +537,8 @@ function HowItWorks() {
               Pay for the story, <em>not</em> the subscription.
             </h2>
             <p className="mt-4 text-[15px] leading-relaxed text-ink-2">
-              Most trade intelligence sits behind expensive annual plans. MMS PLUS lets you pay a few hundred naira for exactly the report you need.
+              Most premium journalism and industry research sits behind expensive annual plans. MMS PLUS lets you pay a few hundred naira for exactly the story you
+              need.
             </p>
             <div className="mt-7">
               {user ? (
@@ -558,25 +580,25 @@ function WritersBand() {
       <div className="absolute inset-0 bg-chart-grid opacity-50 [mask-image:radial-gradient(ellipse_at_right,black,transparent_70%)]" aria-hidden="true" />
       <div className="relative max-w-page mx-auto px-5 sm:px-8 py-20 grid lg:grid-cols-12 gap-10 items-center">
         <div className="lg:col-span-7">
-          <div className="eyebrow text-gold-light">For analysts, operators and reporters</div>
+          <div className="eyebrow text-gold-light">For writers and journalists</div>
           <h2 className="mt-4 text-[34px] sm:text-[44px] leading-[1.04] font-normal tracking-[-0.02em] text-balance">Your expertise, paid by the read.</h2>
           <p className="mt-5 text-[16px] leading-relaxed text-mist max-w-xl">
-            Publish research, reports and opinion for a readership that works in shipping and trade. Editors review every story before it goes live, and you
-            see every paid read in your studio.
+            Publish news, investigations, research and opinion, and earn from every verified reader click. Editors review every story before it goes live, and
+            you see every paid read in your studio.
           </p>
           <ul className="mt-7 grid sm:grid-cols-2 gap-x-8 gap-y-3 text-[14.5px] text-paper/90 max-w-xl">
-            <li className="flex gap-2.5">
-              <span className="text-gold">—</span> Keep 80% of every paid read
-            </li>
-            <li className="flex gap-2.5">
-              <span className="text-gold">—</span> Payouts every {settings?.withdrawalDay ?? 'Thursday'} to any Nigerian bank
-            </li>
-            <li className="flex gap-2.5">
-              <span className="text-gold">—</span> Write in a simple editor, with images
-            </li>
-            <li className="flex gap-2.5">
-              <span className="text-gold">—</span> Earnings and payouts in one place
-            </li>
+            {[
+              'Monetize your intellectual content directly',
+              'Keep 80% of every paid read',
+              'Real-time earnings dashboard',
+              'Analytics and readership tracking',
+              'You keep your intellectual property',
+              `Payouts every ${settings?.withdrawalDay ?? 'Thursday'} to any Nigerian bank`,
+            ].map((item) => (
+              <li key={item} className="flex gap-2.5">
+                <span className="text-gold">—</span> {item}
+              </li>
+            ))}
           </ul>
           <div className="mt-9">
             <Button variant="gold" size="lg" onClick={() => openAuth('register', 'creator')}>

@@ -9,6 +9,7 @@ import { Markdown } from '../components/Markdown.tsx';
 import { Alert, Avatar, Badge, Button, buttonClass, EmptyState, errorMessage, Page, Skeleton, statusTone, Textarea } from '../components/ui.tsx';
 import { api, ApiError } from '../lib/api.ts';
 import { getCategoryTheme } from '../lib/categoryTheme.ts';
+import { coverageLabel } from '../lib/coverage.ts';
 import { ARTICLE_STATUS_LABEL, date, naira, timeAgo } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
@@ -347,7 +348,7 @@ export function ArticlePage() {
               {article.tags.map((t) => (
                 <li key={t}>
                   <Link to={`/?tag=${encodeURIComponent(t)}`} className="inline-block rounded-full border border-line px-3 py-1 text-[13px] text-ink-2 hover:border-line-2 hover:text-ink">
-                    #{t}
+                    {coverageLabel(t) ?? `#${t}`}
                   </Link>
                 </li>
               ))}

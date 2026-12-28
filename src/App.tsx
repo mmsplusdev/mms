@@ -10,6 +10,7 @@ import { api } from './lib/api.ts';
 import { getCategoryTheme } from './lib/categoryTheme.ts';
 import { isPublisherRole, SessionProvider, useSession } from './lib/session.tsx';
 import { OFFICIAL_DOMAIN } from './lib/walletEngine.ts';
+import { AboutPage } from './pages/AboutPage.tsx';
 import { AccountPage, ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/AccountPages.tsx';
 import { AuthorPage } from './pages/AuthorPage.tsx';
 import { BookmarksPage } from './pages/BookmarksPage.tsx';
@@ -46,6 +47,7 @@ export default function App() {
             <Route path="email/preferences" element={<EmailPreferencesPage />} />
             <Route path="forgot-password" element={<ForgotPasswordPage />} />
             <Route path="reset-password" element={<ResetPasswordPage />} />
+            <Route path="about" element={<AboutPage />} />
             <Route path="terms" element={<TermsPage />} />
             <Route path="privacy" element={<PrivacyPage />} />
             <Route element={<RequireAuth />}>
@@ -222,8 +224,12 @@ function Footer() {
             <BrandLogo className="w-[190px] h-auto" />
           </Link>
           <p className="mt-5 max-w-sm text-[14px] leading-relaxed">
-            Pay-per-read intelligence on ports, shipping, customs and trade across West Africa. Top up once, read what you need, and 80% of every read goes to the writer.
+            MMS PLUS Newspapers is a pay-and-read-per-click home for journalism, research, opinion and investigative reporting across Nigeria and Africa. Writers earn
+            80% of every verified read.
           </p>
+          <Link to="/about" className="mt-4 inline-flex items-center gap-1.5 text-[13.5px] font-medium text-gold-light hover:text-paper transition-colors">
+            About MMS PLUS Newspapers <span aria-hidden="true">→</span>
+          </Link>
           <p className="mt-6 font-mono text-[11px] tracking-[0.14em] text-mist/70">LAGOS · 6.45°N 3.39°E</p>
         </div>
         <FooterColumn title="Sections" className="lg:col-span-3">
@@ -271,6 +277,9 @@ function Footer() {
         <div className="max-w-page mx-auto px-5 sm:px-8 py-5 flex flex-wrap items-center justify-between gap-3 text-[12.5px] text-mist/80">
           <span>© {year} MMS PLUS · {OFFICIAL_DOMAIN.replace(/^https?:\/\//, '')}</span>
           <span className="flex flex-wrap gap-x-4 gap-y-1">
+            <Link to="/about" className="hover:text-paper">
+              About us
+            </Link>
             <Link to="/terms" className="hover:text-paper">
               Terms of Use
             </Link>

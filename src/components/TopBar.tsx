@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import { Bell, Bookmark, Coins, Gift, History, LifeBuoy, LogOut, Megaphone, Menu, Moon, Newspaper, PenTool, Plus, Search, Shield, Sun, UserCog, Wallet, X } from 'lucide-react';
+import { Bell, Bookmark, Coins, Gift, History, Info, LifeBuoy, LogOut, Megaphone, Menu, Moon, Newspaper, PenTool, Plus, Search, Shield, Sun, UserCog, Wallet, X } from 'lucide-react';
 import { BrandLockup } from './brand/Logo.tsx';
 import { SearchDialog } from './SearchDialog.tsx';
 import { Avatar, Button } from './ui.tsx';
@@ -51,6 +51,8 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
 
   const links = [
     { to: '/', label: 'Stories', icon: Newspaper, show: true },
+    // Signed-in readers have a full bar; they reach About from the footer.
+    { to: '/about', label: 'About', icon: Info, show: !user },
     { to: '/wallet', label: 'Wallet', icon: Wallet, show: Boolean(user) },
     { to: '/bookmarks', label: 'Saved', icon: Bookmark, show: Boolean(user) },
     { to: '/referrals', label: 'Refer & earn', icon: Gift, show: Boolean(user) },
