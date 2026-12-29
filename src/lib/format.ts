@@ -27,9 +27,12 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 
 export const ARTICLE_STATUS_LABEL: Record<string, string> = {
   draft: 'Draft',
-  pending_review: 'In review',
+  pending_review: 'Submitted',
+  in_review: 'Under review',
+  approved: 'Approved',
   published: 'Published',
-  rejected: 'Changes requested',
+  rejected: 'Revision required',
+  declined: 'Rejected',
   archived: 'Archived',
   taken_down: 'Taken down',
 };

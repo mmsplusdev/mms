@@ -71,7 +71,7 @@ export function createAdminRouter(ctx: AppContext): Router {
       "SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'rewarded')::int AS rewarded FROM referrals"
     ))!;
     const queues = (await ctx.db.one<{ review: number; refunds: number; payouts: number }>(
-      `SELECT (SELECT count(*)::int FROM articles WHERE status = 'pending_review') AS review,
+      `SELECT (SELECT count(*)::int FROM articles WHERE status IN ('pending_review', 'in_review')) AS review,
               (SELECT count(*)::int FROM refund_requests WHERE status = 'open') AS refunds,
               (SELECT count(*)::int FROM creator_withdrawals WHERE status IN ('pending', 'scheduled_thursday', 'processing', 'failed')) AS payouts`
     ))!;
@@ -478,9 +478,19 @@ export function createAdminRouter(ctx: AppContext): Router {
   });
 
   // Content moderation
+  /** How many stories sit at each step of the editorial process, for the editorial desk. */
+  router.get('/admin/articles/counts', async (_req, res) => {
+    const rows = await ctx.db.query<{ status: string; n: number }>("SELECT status, count(*)::int AS n FROM articles WHERE status <> 'draft' GROUP BY status");
+    res.json({ counts: Object.fromEntries(rows.map((r) => [r.status, r.n])) as Record<string, number> });
+  });
+
   router.get('/admin/articles', async (req, res) => {
     const query = parse(
-      pagination.extend({ status: z.enum(['draft', 'pending_review', 'published', 'rejected', 'archived', 'taken_down', 'all']).default('pending_review') }),
+      pagination.extend({
+        status: z
+          .enum(['queue', 'draft', 'pending_review', 'in_review', 'approved', 'published', 'rejected', 'declined', 'archived', 'taken_down', 'all'])
+          .default('queue'),
+      }),
       req.query
     );
     const rows = await ctx.db.query<{
@@ -505,15 +515,26 @@ export function createAdminRouter(ctx: AppContext): Router {
       takedown_reason: string | null;
       rights_declared_at: string | null;
       open_reports: number;
+      summary: string;
+      story_format: AdminArticleRow['storyFormat'];
+      is_continuation: boolean;
+      chapter_number: number | null;
+      declarations_accepted_at: string | null;
+      quality_check: AdminArticleRow['qualityCheck'];
+      author_email: string;
+      author_phone: string;
+      author_full_name: string;
     }>(
       `SELECT a.id, a.slug, a.title, a.subtitle, a.category, a.author_id, a.author_name, a.status, a.review_note,
               a.is_featured, a.featured_rank, a.submitted_at, a.published_at, a.updated_at,
               a.content_type, a.access_type, a.price_credits, a.takedown_reason, a.rights_declared_at,
+              a.summary, a.story_format, a.is_continuation, a.chapter_number, a.declarations_accepted_at, a.quality_check,
+              u.email AS author_email, u.phone AS author_phone, u.name AS author_full_name,
               (SELECT count(*)::int FROM content_reports r WHERE r.target_type = 'article' AND r.target_id = a.id AND r.status = 'open') AS open_reports,
               (SELECT count(*)::int FROM article_unlocks u WHERE u.article_id = a.id AND u.status = 'unlocked') AS reads
-       FROM articles a
-       WHERE ($1 = 'all' AND a.status <> 'draft') OR a.status = $1
-       ORDER BY CASE WHEN a.status = 'pending_review' THEN a.submitted_at END ASC NULLS LAST, a.updated_at DESC
+       FROM articles a JOIN users u ON u.id = a.author_id
+       WHERE ($1 = 'all' AND a.status <> 'draft') OR ($1 = 'queue' AND a.status IN ('pending_review', 'in_review', 'approved')) OR a.status = $1
+       ORDER BY CASE WHEN a.status IN ('pending_review', 'in_review', 'approved') THEN a.submitted_at END ASC NULLS LAST, a.updated_at DESC
        LIMIT $2 OFFSET $3`,
       [query.status, query.limit, query.offset]
     );
@@ -539,6 +560,15 @@ export function createAdminRouter(ctx: AppContext): Router {
       takedownReason: a.takedown_reason,
       rightsDeclared: Boolean(a.rights_declared_at),
       openReports: a.open_reports,
+      summary: a.summary,
+      storyFormat: a.story_format,
+      isContinuation: a.is_continuation,
+      chapterNumber: a.chapter_number,
+      declarationsAccepted: Boolean(a.declarations_accepted_at),
+      qualityCheck: a.quality_check,
+      authorEmail: a.author_email,
+      authorPhone: a.author_phone,
+      authorFullName: a.author_full_name,
     }));
     res.json({ articles });
   });
@@ -553,9 +583,30 @@ export function createAdminRouter(ctx: AppContext): Router {
     return a;
   };
 
-  router.post('/admin/articles/:id/approve', async (req: AuthedRequest, res) => {
+  /** Submitted → Under review: an editor has picked the story up. The writer sees the change in the studio. */
+  router.post('/admin/articles/:id/start-review', async (req: AuthedRequest, res) => {
     const a = await loadArticleWithAuthor(String(req.params.id));
-    if (a.status !== 'pending_review' && a.status !== 'rejected') throw new HttpError(409, `This article is ${a.status.replace('_', ' ')}.`);
+    if (a.status !== 'pending_review') throw new HttpError(409, 'Only submitted stories can be picked up for review.');
+    await ctx.db.query("UPDATE articles SET status = 'in_review', reviewed_by = $1, updated_at = now() WHERE id = $2", [req.authUser!.id, a.id]);
+    await log(req, 'article.start_review', 'article', a.id, { title: a.title });
+    res.json({ ok: true, status: 'in_review' });
+  });
+
+  /** Approve and publish now (the default), or approve and leave publishing for later. */
+  router.post('/admin/articles/:id/approve', async (req: AuthedRequest, res) => {
+    const { publish } = parse(z.object({ publish: z.boolean().default(true) }), req.body ?? {});
+    const a = await loadArticleWithAuthor(String(req.params.id));
+    if (!['pending_review', 'in_review', 'approved', 'rejected'].includes(a.status)) throw new HttpError(409, `This article is ${a.status.replace('_', ' ')}.`);
+    if (!publish) {
+      if (a.status === 'approved') throw new HttpError(409, 'This story is already approved.');
+      await ctx.db.query(
+        "UPDATE articles SET status = 'approved', review_note = NULL, reviewed_at = now(), reviewed_by = $1, updated_at = now() WHERE id = $2",
+        [req.authUser!.id, a.id]
+      );
+      await log(req, 'article.approve', 'article', a.id, { title: a.title, publish: false });
+      res.json({ ok: true, status: 'approved' });
+      return;
+    }
     const wasPublishedBefore = Boolean((await ctx.db.one<{ p: string | null }>('SELECT published_at AS p FROM articles WHERE id = $1', [a.id]))?.p);
     await ctx.db.query(
       `UPDATE articles SET status = 'published', review_note = NULL, reviewed_at = now(), reviewed_by = $1,
@@ -579,10 +630,11 @@ export function createAdminRouter(ctx: AppContext): Router {
     res.json({ ok: true, status: 'published' });
   });
 
+  /** Revision required: back to the writer with a note. They can edit and resubmit. */
   router.post('/admin/articles/:id/reject', async (req: AuthedRequest, res) => {
     const { note } = parse(z.object({ note: z.string().trim().min(5, 'Tell the author what to change.').max(1000) }), req.body);
     const a = await loadArticleWithAuthor(String(req.params.id));
-    if (a.status !== 'pending_review') throw new HttpError(409, 'Only articles awaiting review can be sent back.');
+    if (!['pending_review', 'in_review', 'approved'].includes(a.status)) throw new HttpError(409, 'Only stories with the editors can be sent back.');
     await ctx.db.query(
       "UPDATE articles SET status = 'rejected', review_note = $1, reviewed_at = now(), reviewed_by = $2, updated_at = now() WHERE id = $3",
       [note, req.authUser!.id, a.id]
@@ -593,9 +645,23 @@ export function createAdminRouter(ctx: AppContext): Router {
       name: a.author_name,
       title: a.title,
       note,
-      link: `${ctx.config.appUrl}/studio/articles/${a.id}`,
+      link: `${ctx.config.appUrl}/studio/articles/${a.id}/edit`,
     });
     res.json({ ok: true, status: 'rejected' });
+  });
+
+  /** Rejected: the editors will not publish it. Final, but the writer can appeal. */
+  router.post('/admin/articles/:id/decline', async (req: AuthedRequest, res) => {
+    const { note } = parse(z.object({ note: z.string().trim().min(5, 'Tell the author why.').max(1000) }), req.body);
+    const a = await loadArticleWithAuthor(String(req.params.id));
+    if (!['pending_review', 'in_review', 'approved', 'rejected'].includes(a.status)) throw new HttpError(409, 'Only stories with the editors can be rejected.');
+    await ctx.db.query(
+      "UPDATE articles SET status = 'declined', review_note = $1, reviewed_at = now(), reviewed_by = $2, updated_at = now() WHERE id = $3",
+      [note, req.authUser!.id, a.id]
+    );
+    await log(req, 'article.decline', 'article', a.id, { title: a.title, note });
+    await ctx.email.send(a.author_email, { template: 'article_declined', name: a.author_name, title: a.title, note, link: `${ctx.config.appUrl}/studio?tab=stories` });
+    res.json({ ok: true, status: 'declined' });
   });
 
   router.post('/admin/articles/:id/archive', async (req: AuthedRequest, res) => {

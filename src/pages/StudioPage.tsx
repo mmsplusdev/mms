@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { Archive, ArchiveRestore, ArrowRight, BadgeCheck, Check, Film, Megaphone, Pencil, PenTool, Scale, Trash2, X } from 'lucide-react';
 import { CategoryLabel } from '../components/ArticleCard.tsx';
@@ -18,13 +18,13 @@ import {
   Modal,
   Page,
   PageHeader,
+  SectionTitle,
   Select,
   Skeleton,
   Spinner,
   Stat,
   statusTone,
   Table,
-  Tabs,
   Textarea,
 } from '../components/ui.tsx';
 import { formatDuration } from '../components/MediaUpload.tsx';
@@ -32,10 +32,18 @@ import { api } from '../lib/api.ts';
 import { ARTICLE_STATUS_LABEL, dateTime, greeting, naira, plural, WITHDRAWAL_STATUS_LABEL } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
-import type { AppealRecord, Bank, CreatorArticleRow, CreatorDashboardData } from '../types/mms.ts';
+import { IN_EDITORIAL_REVIEW, type AppealRecord, type Bank, type CreatorArticleRow, type CreatorDashboardData } from '../types/mms.ts';
 
-type Tab = 'stories' | 'audience' | 'earnings' | 'payouts';
-const TABS: Tab[] = ['stories', 'audience', 'earnings', 'payouts'];
+type View = 'overview' | 'stories' | 'audience' | 'earnings' | 'payouts';
+const VIEWS: View[] = ['stories', 'audience', 'earnings', 'payouts'];
+const VIEW_TITLE: Record<View, string> = { overview: 'Overview', stories: 'My stories', audience: 'Audience', earnings: 'Earnings', payouts: 'Payouts' };
+const VIEW_INTRO: Record<View, string> = {
+  overview: '',
+  stories: 'Every story you have written and where it is in the editorial process: Submitted, Under review, Revision required, Approved, Rejected or Published.',
+  audience: 'Who reads your work: views, qualified reads, video plays, shares and followers.',
+  earnings: 'Your 80% share of every paid read. New earnings clear after a short hold.',
+  payouts: 'Withdraw what you have earned to a Nigerian bank account.',
+};
 
 export function StudioPage() {
   useDocumentTitle('Creator studio');
@@ -46,11 +54,10 @@ export function StudioPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>((location.state as { notice?: string } | null)?.notice ?? null);
   const [params, setParams] = useSearchParams();
-  const tab: Tab = TABS.includes(params.get('tab') as Tab) ? (params.get('tab') as Tab) : 'stories';
-  const setTab = (t: Tab) => setParams(t === 'stories' ? {} : { tab: t }, { replace: true });
+  // The dashboard menu picks the view: /studio is the overview, /studio?tab=stories the full list, and so on.
+  const view: View = VIEWS.includes(params.get('tab') as View) ? (params.get('tab') as View) : 'overview';
   const [appeals, setAppeals] = useState<AppealRecord[]>([]);
   const [appealFor, setAppealFor] = useState<CreatorArticleRow | null>(null);
-  const tabsRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
     api.appeals().then((r) => setAppeals(r.appeals.filter((a) => a.targetType === 'article'))).catch(() => undefined);
@@ -71,36 +78,171 @@ export function StudioPage() {
     }
   };
 
-  const goToPayouts = () => {
-    setTab('payouts');
-    requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  };
+  const goToPayouts = () => setParams({ tab: 'payouts' });
 
   const firstName = user?.name.replace(/^(dr|mr|mrs|ms|engr|prof|capt)\.?\s+/i, '').split(/\s+/)[0] ?? '';
   const m = data?.metrics;
-  const inReview = data?.articles.filter((a) => a.status === 'pending_review').length ?? 0;
+  const inReview = data?.articles.filter((a) => IN_EDITORIAL_REVIEW.includes(a.status)).length ?? 0;
+
+  const storiesTable = (rows: CreatorArticleRow[]) => (
+    <Card className="px-2 sm:px-3 py-1">
+      <Table>
+        <thead>
+          <tr>
+            <th>Story</th>
+            <th>Status</th>
+            <th className="text-right">Reads</th>
+            <th className="text-right">Your share</th>
+            <th>Updated</th>
+            <th className="text-right">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((a) => (
+            <tr key={a.id}>
+              <td className="min-w-[260px] max-w-md">
+                <CategoryLabel category={a.category} />
+                <div className="mt-1">
+                  {a.status === 'published' ? (
+                    <Link to={`/articles/${a.slug}`} className="font-serif text-[17px] leading-snug text-ink hover:underline decoration-brass underline-offset-4">
+                      {a.title}
+                    </Link>
+                  ) : (
+                    <span className="font-serif text-[17px] leading-snug text-ink">{a.title}</span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-xs text-ink-3">
+                  {a.accessType === 'free' ? 'Free to read' : `${a.creditCost} credits to unlock`}
+                  {a.contentType !== 'article' && ` · ${a.contentType}`}
+                </div>
+                {(a.status === 'rejected' || a.status === 'declined') && a.reviewNote && (
+                  <div className={`mt-2 rounded-md px-2.5 py-1.5 text-xs text-ink-2 ${a.status === 'declined' ? 'bg-negative-soft' : 'bg-caution-soft'}`}>
+                    <span className={`font-semibold ${a.status === 'declined' ? 'text-negative' : 'text-caution'}`}>
+                      {a.status === 'declined' ? 'Why it was not accepted:' : 'What to change:'}
+                    </span>{' '}
+                    {a.reviewNote}
+                  </div>
+                )}
+                {a.status === 'taken_down' && (
+                  <div className="mt-2 rounded-md bg-negative-soft px-2.5 py-1.5 text-xs text-ink-2">
+                    <span className="font-semibold text-negative">Taken down:</span> {a.takedownReason ?? 'It broke the content rules.'}
+                  </div>
+                )}
+                {(a.status === 'declined' || a.status === 'taken_down') &&
+                  (appeals.some((x) => x.targetId === a.id && x.status === 'open') ? (
+                    <div className="mt-1.5 text-xs text-ink-3">Appeal sent. A different editor will look at it.</div>
+                  ) : (
+                    <button type="button" onClick={() => setAppealFor(a)} className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-brass-ink hover:underline cursor-pointer">
+                      <Scale className="w-3.5 h-3.5" /> Appeal this decision
+                    </button>
+                  ))}
+              </td>
+              <td>
+                <Badge tone={statusTone(a.status)} dot>
+                  {ARTICLE_STATUS_LABEL[a.status]}
+                </Badge>
+              </td>
+              <td className="text-right font-mono tabular-nums">{a.readsCount}</td>
+              <td className="text-right font-mono tabular-nums">{naira(a.creatorShareNaira)}</td>
+              <td className="text-ink-3 whitespace-nowrap">{dateTime(a.updatedAt)}</td>
+              <td>
+                <div className="flex justify-end gap-0.5">
+                  {a.status === 'published' && (
+                    <Link
+                      to={`/ads/new?kind=promotion&article=${a.id}`}
+                      title="Promote"
+                      aria-label={`Promote ${a.title}`}
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-md text-ink-2 hover:text-brass-ink hover:bg-surface-2"
+                    >
+                      <Megaphone className="w-4 h-4" />
+                    </Link>
+                  )}
+                  {a.status !== 'archived' && a.status !== 'taken_down' && a.status !== 'declined' && (
+                    <Link
+                      to={`/studio/articles/${a.id}/edit`}
+                      title="Edit"
+                      aria-label={`Edit ${a.title}`}
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-md text-ink-2 hover:text-ink hover:bg-surface-2"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </Link>
+                  )}
+                  {a.status === 'archived' ? (
+                    <IconButton label={`Restore ${a.title}`} onClick={() => act(() => api.restoreArticle(a.id), 'Story restored.')}>
+                      <ArchiveRestore className="w-4 h-4" />
+                    </IconButton>
+                  ) : (
+                    <IconButton
+                      label={`Archive ${a.title}`}
+                      onClick={() => window.confirm('Archive this story? It leaves the catalog, but readers who paid keep access.') && act(() => api.archiveArticle(a.id), 'Story archived.')}
+                    >
+                      <Archive className="w-4 h-4" />
+                    </IconButton>
+                  )}
+                  {a.readsCount === 0 && (
+                    <IconButton
+                      label={`Delete ${a.title}`}
+                      className="text-negative hover:text-negative hover:bg-negative-soft"
+                      onClick={() => window.confirm('Delete this story for good?') && act(() => api.deleteArticle(a.id), 'Story deleted.')}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </IconButton>
+                  )}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </Card>
+  );
+
+  const emptyStories = (
+    <EmptyState
+      title="You haven't written anything yet"
+      action={
+        <Link to="/studio/articles/new" className={buttonClass('primary')}>
+          Submit your first story
+        </Link>
+      }
+    >
+      Fill in the submission form, write or upload your story from Word, and send it for editorial review. Editors usually reply within two working days.
+    </EmptyState>
+  );
+
+  const submitButton = (
+    <Link to="/studio/articles/new" className={buttonClass('gold', 'lg')}>
+      <PenTool className="w-4 h-4" /> Submit a story
+    </Link>
+  );
 
   return (
     <Page>
-      <PageHeader
-        eyebrow="Creator studio"
-        title={`${greeting()}, ${firstName}`}
-        actions={
-          <>
-            <Link to="/ads?tab=promotions" className={buttonClass('secondary', 'lg')}>
-              <Megaphone className="w-4 h-4" /> Promotions
-            </Link>
-            <Link to="/studio/articles/new" className={buttonClass('gold', 'lg')}>
-              <PenTool className="w-4 h-4" /> Write a story
-            </Link>
-          </>
-        }
-      >
-        Write, publish and keep 80% of every paid read.
-        {inReview > 0 && ` ${plural(inReview, 'story is', 'stories are')} with the editors now.`}
-      </PageHeader>
+      {view === 'overview' ? (
+        <PageHeader
+          eyebrow="Creator studio"
+          title={`${greeting()}, ${firstName}`}
+          actions={
+            <>
+              <Link to="/ads?tab=promotions" className={buttonClass('secondary', 'lg')}>
+                <Megaphone className="w-4 h-4" /> Promotions
+              </Link>
+              {submitButton}
+            </>
+          }
+        >
+          Write, publish and keep 80% of every paid read.
+          {inReview > 0 && ` ${plural(inReview, 'story is', 'stories are')} with the editors now.`}
+        </PageHeader>
+      ) : (
+        <PageHeader eyebrow="Creator studio" title={VIEW_TITLE[view]} actions={view === 'stories' ? submitButton : undefined}>
+          {VIEW_INTRO[view]}
+        </PageHeader>
+      )}
 
-      {welcome && (
+      {welcome && view === 'overview' && (
         <Alert tone="success" className="mb-6">
           Your creator account is ready. Follow the steps below to publish your first story.
         </Alert>
@@ -116,12 +258,12 @@ export function StudioPage() {
         </Alert>
       )}
 
-      {data && <GetStarted articles={data.articles} forceOpen={welcome} />}
+      {data && view === 'overview' && <GetStarted articles={data.articles} forceOpen={welcome} />}
 
       {!data || !m ? (
         !error && (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
               {[0, 1, 2, 3].map((i) => (
                 <Skeleton key={i} className="h-[104px] rounded-xl" />
               ))}
@@ -131,160 +273,40 @@ export function StudioPage() {
         )
       ) : (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
-            <Stat label="Paid reads" value={m.totalReads.toLocaleString('en-NG')} hint={`${m.totalCreditsConsumed.toLocaleString('en-NG')} credits spent on your work`} />
-            <Stat label="Your 80% share" value={naira(m.creatorShareNaira)} hint={`of ${naira(m.grossMonetaryNaira)} gross`} />
-            <Stat label="Ready to withdraw" value={naira(m.withdrawableBalanceNaira)} hint={`${naira(m.pendingEarningsNaira)} clearing (${m.earningsHoldDays}-day hold)`} accent />
-            <Stat label="Paid out to you" value={naira(m.totalWithdrawnNaira)} />
-          </div>
+          {view === 'overview' && (
+            <>
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-5">
+                <Stat label="Paid reads" value={m.totalReads.toLocaleString('en-NG')} hint={`${m.totalCreditsConsumed.toLocaleString('en-NG')} credits spent on your work`} />
+                <Stat label="Your 80% share" value={naira(m.creatorShareNaira)} hint={`of ${naira(m.grossMonetaryNaira)} gross`} />
+                <Stat label="Ready to withdraw" value={naira(m.withdrawableBalanceNaira)} hint={`${naira(m.pendingEarningsNaira)} clearing (${m.earningsHoldDays}-day hold)`} accent />
+                <Stat label="Paid out to you" value={naira(m.totalWithdrawnNaira)} />
+              </div>
 
-          <div className="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-5 mb-12">
-            <EarningsChart earnings={data.earningsHistory} />
-            <PayoutCard m={m} onRequest={goToPayouts} />
-          </div>
+              <div className="grid xl:grid-cols-[minmax(0,1fr)_320px] gap-5 mb-12">
+                <EarningsChart earnings={data.earningsHistory} />
+                <PayoutCard m={m} onRequest={goToPayouts} />
+              </div>
 
-          <div ref={tabsRef} className="scroll-mt-24">
-            <Tabs<Tab>
-              value={tab}
-              onChange={setTab}
-              tabs={[
-                { id: 'stories', label: 'Stories', count: data.articles.length },
-                { id: 'audience', label: 'Audience' },
-                { id: 'earnings', label: 'Earnings' },
-                { id: 'payouts', label: 'Payouts' },
-              ]}
-            />
-          </div>
-
-          {tab === 'stories' &&
-            (data.articles.length === 0 ? (
-              <EmptyState
-                title="You haven't written anything yet"
+              <SectionTitle
+                title="Recent stories"
                 action={
-                  <Link to="/studio/articles/new" className={buttonClass('primary')}>
-                    Write your first story
-                  </Link>
+                  data.articles.length > 5 ? (
+                    <Link to="/studio?tab=stories" className="text-[13.5px] font-medium text-brass-ink hover:underline underline-offset-2">
+                      See all {data.articles.length} →
+                    </Link>
+                  ) : undefined
                 }
-              >
-                Write a short free preview and the full piece. Our editors review every story before it goes live, usually within two working days.
-              </EmptyState>
-            ) : (
-              <Card className="px-2 sm:px-3 py-1">
-                <Table>
-                  <thead>
-                    <tr>
-                      <th>Story</th>
-                      <th>Status</th>
-                      <th className="text-right">Reads</th>
-                      <th className="text-right">Your share</th>
-                      <th>Updated</th>
-                      <th className="text-right">
-                        <span className="sr-only">Actions</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.articles.map((a) => (
-                      <tr key={a.id}>
-                        <td className="min-w-[260px] max-w-md">
-                          <CategoryLabel category={a.category} />
-                          <div className="mt-1">
-                            {a.status === 'published' ? (
-                              <Link to={`/articles/${a.slug}`} className="font-serif text-[17px] leading-snug text-ink hover:underline decoration-brass underline-offset-4">
-                                {a.title}
-                              </Link>
-                            ) : (
-                              <span className="font-serif text-[17px] leading-snug text-ink">{a.title}</span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 text-xs text-ink-3">
-                            {a.accessType === 'free' ? 'Free to read' : `${a.creditCost} credits to unlock`}
-                            {a.contentType !== 'article' && ` · ${a.contentType}`}
-                          </div>
-                          {a.status === 'rejected' && a.reviewNote && (
-                            <div className="mt-2 rounded-md bg-caution-soft px-2.5 py-1.5 text-xs text-ink-2">
-                              <span className="font-semibold text-caution">Editor's note:</span> {a.reviewNote}
-                            </div>
-                          )}
-                          {a.status === 'taken_down' && (
-                            <div className="mt-2 rounded-md bg-negative-soft px-2.5 py-1.5 text-xs text-ink-2">
-                              <span className="font-semibold text-negative">Taken down:</span> {a.takedownReason ?? 'It broke the content rules.'}
-                            </div>
-                          )}
-                          {(a.status === 'rejected' || a.status === 'taken_down') &&
-                            (appeals.some((x) => x.targetId === a.id && x.status === 'open') ? (
-                              <div className="mt-1.5 text-xs text-ink-3">Appeal sent. A different editor will look at it.</div>
-                            ) : (
-                              <button type="button" onClick={() => setAppealFor(a)} className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-brass-ink hover:underline cursor-pointer">
-                                <Scale className="w-3.5 h-3.5" /> Appeal this decision
-                              </button>
-                            ))}
-                        </td>
-                        <td>
-                          <Badge tone={statusTone(a.status)} dot>
-                            {ARTICLE_STATUS_LABEL[a.status]}
-                          </Badge>
-                        </td>
-                        <td className="text-right font-mono tabular-nums">{a.readsCount}</td>
-                        <td className="text-right font-mono tabular-nums">{naira(a.creatorShareNaira)}</td>
-                        <td className="text-ink-3 whitespace-nowrap">{dateTime(a.updatedAt)}</td>
-                        <td>
-                          <div className="flex justify-end gap-0.5">
-                            {a.status === 'published' && (
-                              <Link
-                                to={`/ads/new?kind=promotion&article=${a.id}`}
-                                title="Promote"
-                                aria-label={`Promote ${a.title}`}
-                                className="inline-flex items-center justify-center w-9 h-9 rounded-md text-ink-2 hover:text-brass-ink hover:bg-surface-2"
-                              >
-                                <Megaphone className="w-4 h-4" />
-                              </Link>
-                            )}
-                            {a.status !== 'archived' && a.status !== 'taken_down' && (
-                              <Link
-                                to={`/studio/articles/${a.id}/edit`}
-                                title="Edit"
-                                aria-label={`Edit ${a.title}`}
-                                className="inline-flex items-center justify-center w-9 h-9 rounded-md text-ink-2 hover:text-ink hover:bg-surface-2"
-                              >
-                                <Pencil className="w-4 h-4" />
-                              </Link>
-                            )}
-                            {a.status === 'archived' ? (
-                              <IconButton label={`Restore ${a.title}`} onClick={() => act(() => api.restoreArticle(a.id), 'Story restored.')}>
-                                <ArchiveRestore className="w-4 h-4" />
-                              </IconButton>
-                            ) : (
-                              <IconButton
-                                label={`Archive ${a.title}`}
-                                onClick={() => window.confirm('Archive this story? It leaves the catalog, but readers who paid keep access.') && act(() => api.archiveArticle(a.id), 'Story archived.')}
-                              >
-                                <Archive className="w-4 h-4" />
-                              </IconButton>
-                            )}
-                            {a.readsCount === 0 && (
-                              <IconButton
-                                label={`Delete ${a.title}`}
-                                className="text-negative hover:text-negative hover:bg-negative-soft"
-                                onClick={() => window.confirm('Delete this story for good?') && act(() => api.deleteArticle(a.id), 'Story deleted.')}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </IconButton>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              </Card>
-            ))}
+              />
+              {data.articles.length === 0 ? emptyStories : storiesTable(data.articles.slice(0, 5))}
+            </>
+          )}
 
-          {tab === 'stories' && appeals.length > 0 && <AppealList appeals={appeals} />}
+          {view === 'stories' && (data.articles.length === 0 ? emptyStories : storiesTable(data.articles))}
+          {view === 'stories' && appeals.length > 0 && <AppealList appeals={appeals} />}
 
-          {tab === 'audience' && <Audience data={data} />}
+          {view === 'audience' && <Audience data={data} />}
 
-          {tab === 'earnings' &&
+          {view === 'earnings' &&
             (data.earningsHistory.length === 0 ? (
               <EmptyState title="No paid reads yet">Each time a reader unlocks one of your stories, 80% of the price appears here.</EmptyState>
             ) : (
@@ -318,7 +340,7 @@ export function StudioPage() {
               </Card>
             ))}
 
-          {tab === 'payouts' && (
+          {view === 'payouts' && (
             <Payouts
               data={data}
               onRequested={async (msg) => {
@@ -575,7 +597,7 @@ function GetStarted({ articles, forceOpen }: { articles: CreatorArticleRow[]; fo
       title: 'Add your photo and biography',
       body: 'Readers see them on your author page and beside every story you publish.',
       action: (
-        <Link to="/account#profile" className={buttonClass('secondary', 'sm')}>
+        <Link to="/account/profile" className={buttonClass('secondary', 'sm')}>
           Add photo and bio
         </Link>
       ),

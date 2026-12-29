@@ -87,6 +87,8 @@ export function clearSessionCookie(res: Response, secure: boolean) {
 export interface AuthUser {
   id: string;
   name: string;
+  /** The name printed on stories: the pen name if one is set, otherwise the full name. */
+  byline: string;
   email: string;
   role: UserRole;
   status: UserStatus;
@@ -110,6 +112,7 @@ export function attachUser(ctx: AppContext) {
         const row = await ctx.db.one<{
           id: string;
           name: string;
+          pen_name: string;
           email: string;
           role: UserRole;
           status: UserStatus;
@@ -117,7 +120,7 @@ export function attachUser(ctx: AppContext) {
           session_version: number;
           staff_roles: StaffRole[];
         }>(
-          `SELECT id, name, email, role, status, email_verified_at, session_version,
+          `SELECT id, name, pen_name, email, role, status, email_verified_at, session_version,
              ARRAY(SELECT r.role FROM user_roles r WHERE r.user_id = users.id ORDER BY r.role) AS staff_roles
            FROM users WHERE id = $1`,
           [payload.userId]
@@ -126,6 +129,7 @@ export function attachUser(ctx: AppContext) {
           req.authUser = {
             id: row.id,
             name: row.name,
+            byline: row.pen_name?.trim() || row.name,
             email: row.email,
             role: row.role,
             status: row.status,

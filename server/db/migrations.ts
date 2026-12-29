@@ -688,6 +688,33 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
       CREATE INDEX IF NOT EXISTS email_log_created_idx ON email_log (created_at DESC);
     `,
   },
+  {
+    // Fuller profiles, the editorial submission form and its review statuses.
+    // Article statuses: pending_review = Submitted, in_review = Under review, approved = Approved (not yet live),
+    // rejected = Revision required (the writer can resubmit), declined = Rejected (final, can be appealed).
+    id: '005_profiles_and_submissions',
+    sql: `
+      ALTER TABLE users ADD COLUMN pen_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN headline TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN location TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN website_url TEXT;
+      ALTER TABLE users ADD COLUMN social_links JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE users ADD COLUMN expertise TEXT[] NOT NULL DEFAULT '{}';
+      ALTER TABLE users ADD COLUMN profile_completed_at TIMESTAMPTZ;
+      UPDATE users SET profile_completed_at = now() WHERE bio <> '' AND avatar_url IS NOT NULL;
+
+      ALTER TABLE articles ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+      ALTER TABLE articles ADD COLUMN story_format TEXT CHECK (story_format IS NULL OR story_format IN ('short', 'series', 'chapter', 'full'));
+      ALTER TABLE articles ADD COLUMN is_continuation BOOLEAN NOT NULL DEFAULT false;
+      ALTER TABLE articles ADD COLUMN chapter_number INTEGER CHECK (chapter_number IS NULL OR chapter_number BETWEEN 1 AND 999);
+      ALTER TABLE articles ADD COLUMN declarations_accepted_at TIMESTAMPTZ;
+      ALTER TABLE articles ADD COLUMN quality_check JSONB;
+      ALTER TABLE articles DROP CONSTRAINT articles_status_check;
+      ALTER TABLE articles ADD CONSTRAINT articles_status_check CHECK (status IN (
+        'draft', 'pending_review', 'in_review', 'approved', 'published', 'rejected', 'declined', 'archived', 'taken_down'));
+    `,
+  },
 ];
 
 /** Applies any migrations not yet recorded. Safe to run on every deploy. */

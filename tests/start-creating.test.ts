@@ -47,3 +47,44 @@ describe('start creating', () => {
     assert.equal((await srv.client().post('/api/auth/start-creating', { role: 'creator' })).status, 401);
   });
 });
+
+describe('profiles', () => {
+  test('writers fill in a full profile; the phone stays private and the pen name becomes the byline', async () => {
+    const c = srv.client();
+    assert.equal((await c.post('/api/auth/login', { email: 'creator@mmsplus.ng', password: DEMO_PASSWORD })).status, 200);
+    const me = (await c.get('/api/auth/me')).json.user;
+
+    // Bad input is turned away with a clear message.
+    assert.match((await c.patch('/api/auth/profile', { phone: 'call me' })).json.error, /phone number/);
+    assert.equal((await c.patch('/api/auth/profile', { websiteUrl: 'http://insecure.example' })).status, 400);
+    assert.equal((await c.patch('/api/auth/profile', { expertise: ['not-a-sector'] })).status, 400);
+
+    const res = await c.patch('/api/auth/profile', {
+      penName: 'C. O. Okafor',
+      headline: 'Maritime correspondent',
+      location: 'Lagos',
+      phone: '+234 803 123 4567',
+      websiteUrl: 'https://okafor.example',
+      socialLinks: { x: 'https://x.com/okafor', linkedin: '' },
+      expertise: ['maritime', 'finance-economy'],
+      complete: true,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.user.profileCompleted, true);
+    assert.equal(res.json.user.phone, '+234 803 123 4567');
+    assert.deepEqual(res.json.user.socialLinks, { x: 'https://x.com/okafor' });
+
+    const author = (await srv.client().get(`/api/authors/${me.id}`)).json.author;
+    assert.equal(author.name, 'C. O. Okafor');
+    assert.equal(author.headline, 'Maritime correspondent');
+    assert.deepEqual(author.expertise, ['maritime', 'finance-economy']);
+    assert.equal(author.phone, undefined, 'the phone number is never public');
+    assert.equal(author.email, undefined);
+    const story = (await srv.client().get('/api/articles/art-lekki-corridor')).json.article;
+    assert.equal(story.authorName, 'C. O. Okafor');
+
+    // Clearing the pen name puts the full name back on every story.
+    await c.patch('/api/auth/profile', { penName: '' });
+    assert.equal((await srv.client().get('/api/articles/art-lekki-corridor')).json.article.authorName, me.name);
+  });
+});

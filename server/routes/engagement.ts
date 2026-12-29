@@ -497,7 +497,7 @@ export function createEngagementRouter(ctx: AppContext): Router {
     const userId = req.authUser!.id;
     const eligible =
       body.targetType === 'article'
-        ? await ctx.db.one("SELECT 1 FROM articles WHERE id = $1 AND author_id = $2 AND status IN ('rejected', 'taken_down')", [body.targetId, userId])
+        ? await ctx.db.one("SELECT 1 FROM articles WHERE id = $1 AND author_id = $2 AND status IN ('rejected', 'declined', 'taken_down')", [body.targetId, userId])
         : body.targetType === 'campaign'
           ? await ctx.db.one(
               `SELECT 1 FROM campaigns c JOIN ad_accounts a ON a.id = c.account_id

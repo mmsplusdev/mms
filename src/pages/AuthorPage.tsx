@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { ExternalLink, MapPin } from 'lucide-react';
 import { ArticleCard, CategoryLabel } from '../components/ArticleCard.tsx';
 import { Avatar, buttonClass, EmptyState, Page, SectionTitle, Skeleton } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
+import { coverageLabel } from '../lib/coverage.ts';
 import { date } from '../lib/format.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import type { ArticleCategory, ArticleSummary, AuthorProfile } from '../types/mms.ts';
@@ -59,6 +61,14 @@ export function AuthorPage() {
   const { author, articles } = data;
   const sections = [...new Set(articles.map((a) => a.category))] as ArticleCategory[];
   const firstName = author.name.replace(/^(dr|mr|mrs|ms|engr|prof|capt)\.?\s+/i, '').split(/\s+/)[0];
+  const links = [
+    author.websiteUrl && { label: 'Website', href: author.websiteUrl },
+    author.socialLinks.linkedin && { label: 'LinkedIn', href: author.socialLinks.linkedin },
+    author.socialLinks.x && { label: 'X', href: author.socialLinks.x },
+    author.socialLinks.facebook && { label: 'Facebook', href: author.socialLinks.facebook },
+    author.socialLinks.instagram && { label: 'Instagram', href: author.socialLinks.instagram },
+    author.socialLinks.youtube && { label: 'YouTube', href: author.socialLinks.youtube },
+  ].filter((l): l is { label: string; href: string } => Boolean(l));
 
   return (
     <>
@@ -81,7 +91,35 @@ export function AuthorPage() {
           <div className="min-w-0">
             <div className="eyebrow text-brass-ink">{ROLE_LINE[author.role] ?? 'Writer'}</div>
             <h1 className="mt-2 text-[38px] sm:text-[48px] leading-[1.02] font-medium text-ink text-balance">{author.name}</h1>
+            {(author.headline || author.location) && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px] text-ink-2">
+                {author.headline && <span className="font-medium">{author.headline}</span>}
+                {author.location && (
+                  <span className="inline-flex items-center gap-1 text-ink-3">
+                    <MapPin className="w-4 h-4" aria-hidden="true" /> {author.location}
+                  </span>
+                )}
+              </div>
+            )}
             {author.bio && <p className="mt-4 max-w-2xl text-[16px] leading-relaxed text-ink-2 text-pretty">{author.bio}</p>}
+            {author.expertise.length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-1.5" aria-label="Areas covered">
+                {author.expertise.map((t) => (
+                  <Link key={t} to={`/?tag=${encodeURIComponent(t)}`} className="rounded-full border border-line bg-canvas px-3 py-1 text-[12.5px] text-ink-2 hover:border-line-2 hover:text-ink">
+                    {coverageLabel(t) ?? t}
+                  </Link>
+                ))}
+              </div>
+            )}
+            {links.length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5">
+                {links.map((l) => (
+                  <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-[13.5px] font-medium text-brass-ink hover:underline underline-offset-2">
+                    {l.label} <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            )}
             {sections.length > 0 && (
               <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2">
                 {sections.map((c) => (

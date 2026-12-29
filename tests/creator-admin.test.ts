@@ -20,6 +20,10 @@ const story = {
   readTimeMinutes: 5,
   previewContent: 'For years, the drive into Apapa was measured in days rather than hours. ' + 'x'.repeat(20),
   fullContent: '## The queue\n\nThe electronic call-up system promised order. **Did it deliver?**\n\n' + 'Detailed reporting. '.repeat(10),
+  // The submission form: a 100 to 200 word summary, the story format and every declaration ticked.
+  summary: Array.from({ length: 120 }, (_, i) => `word${i}`).join(' '),
+  storyFormat: 'short',
+  declarations: ['ownership', 'original', 'ai_check', 'human_review', 'approval'],
 };
 
 describe('creator studio and moderation', () => {
@@ -52,6 +56,76 @@ describe('creator studio and moderation', () => {
     assert.equal(approved.status, 200);
     assert.equal(srv.email.last('article_approved')?.to, 'creator@mmsplus.ng');
     assert.equal((await srv.client().get(`/api/articles/${id}`)).status, 200);
+  });
+
+  test('the submission form needs a 100–200 word summary, a story format, a chapter number and every declaration', async () => {
+    const chidi = srv.client();
+    await chidi.login('creator@mmsplus.ng');
+    const send = (patch: Record<string, unknown>) => chidi.post('/api/creator/articles', { ...story, ...patch, action: 'submit' });
+
+    const short = await send({ summary: 'Too short to help an editor.' });
+    assert.equal(short.status, 400);
+    assert.match(short.json.error, /summary is 6 words/);
+    assert.equal((await send({ summary: Array.from({ length: 201 }, () => 'w').join(' ') })).status, 400);
+    assert.match((await send({ storyFormat: null })).json.error, /story format/);
+    assert.match((await send({ storyFormat: 'chapter' })).json.error, /chapter number/);
+    assert.match((await send({ declarations: ['ownership', 'original'] })).json.error, /author declaration/);
+    // Drafts can be saved with the form half filled in.
+    assert.equal((await chidi.post('/api/creator/articles', { ...story, summary: '', storyFormat: null, declarations: [], action: 'draft' })).status, 201);
+
+    const ok = await send({ storyFormat: 'chapter', chapterNumber: 3, isContinuation: true });
+    assert.equal(ok.status, 201);
+    assert.equal(ok.json.status, 'pending_review');
+    const mine = (await chidi.get(`/api/creator/articles/${ok.json.articleId}`)).json.article;
+    assert.equal(mine.storyFormat, 'chapter');
+    assert.equal(mine.chapterNumber, 3);
+    assert.equal(mine.declarations.length, 5);
+    assert.equal(mine.rightsDeclared, true);
+
+    // The editors see the form, the writer's contact details and the automated quality check.
+    const row = (await admin.get('/api/admin/articles')).json.articles.find((a: { id: string }) => a.id === ok.json.articleId);
+    assert.ok(row, 'the new submission is in the default queue');
+    assert.equal(row.authorEmail, 'creator@mmsplus.ng');
+    assert.equal(row.declarationsAccepted, true);
+    assert.equal(row.qualityCheck.summaryWords, 120);
+    assert.ok(row.qualityCheck.checks.some((c: { id: string; result: string }) => c.id === 'summary' && c.result === 'pass'));
+    assert.ok(row.qualityCheck.checks.some((c: { id: string }) => c.id === 'originality'));
+  });
+
+  test('copied text is flagged by the quality check', async () => {
+    const chidi = srv.client();
+    await chidi.login('creator@mmsplus.ng');
+    const original = (await srv.client().get('/api/articles/art-lekki-corridor')).json.article;
+    const copied = await chidi.post('/api/creator/articles', { ...story, title: 'A familiar story', previewContent: original.previewContent, action: 'submit' });
+    assert.equal(copied.status, 201);
+    const row = (await admin.get('/api/admin/articles')).json.articles.find((a: { id: string }) => a.id === copied.json.articleId);
+    const originality = row.qualityCheck.checks.find((c: { id: string }) => c.id === 'originality');
+    assert.notEqual(originality.result, 'pass');
+    assert.equal(row.qualityCheck.closestMatch.articleId, 'art-lekki-corridor');
+  });
+
+  test('review statuses: submitted → under review → approved → published, and a final rejection', async () => {
+    const chidi = srv.client();
+    await chidi.login('creator@mmsplus.ng');
+    const status = async (id: string) => (await chidi.get(`/api/creator/articles/${id}`)).json.article.status;
+
+    const a = (await chidi.post('/api/creator/articles', { ...story, title: 'Status walk-through story', action: 'submit' })).json.articleId;
+    assert.equal((await admin.post(`/api/admin/articles/${a}/start-review`)).json.status, 'in_review');
+    assert.equal(await status(a), 'in_review');
+    assert.equal((await admin.post(`/api/admin/articles/${a}/approve`, { publish: false })).json.status, 'approved');
+    assert.equal(await status(a), 'approved');
+    assert.equal((await srv.client().get(`/api/articles/${a}`)).status, 404, 'approved is not live yet');
+    assert.equal((await admin.post(`/api/admin/articles/${a}/approve`)).json.status, 'published');
+    assert.equal((await srv.client().get(`/api/articles/${a}`)).status, 200);
+
+    const b = (await chidi.post('/api/creator/articles', { ...story, title: 'A story the editors turn down', action: 'submit' })).json.articleId;
+    const declined = await admin.post(`/api/admin/articles/${b}/decline`, { note: 'We covered this last week.' });
+    assert.equal(declined.json.status, 'declined');
+    assert.equal(srv.email.last('article_declined')?.to, 'creator@mmsplus.ng');
+    assert.equal((await chidi.put(`/api/creator/articles/${b}`, { ...story, action: 'submit' })).status, 409);
+    // A final rejection can be appealed.
+    const appeal = await chidi.post('/api/appeals', { targetType: 'article', targetId: b, message: 'This story has new interviews the earlier one did not.' });
+    assert.equal(appeal.status, 201);
   });
 
   test('creators cannot edit someone else’s article', async () => {

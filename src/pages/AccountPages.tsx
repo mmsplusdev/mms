@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { ArrowRight, Bell, CheckCircle2, Download, KeyRound, Loader2, LogOut, Mail, MailCheck, MailWarning, PenTool, ShieldCheck, UserRound } from 'lucide-react';
+import { ArrowRight, Bell, CheckCircle2, Download, KeyRound, Loader2, LogOut, Mail, MailCheck, MailWarning, ShieldCheck } from 'lucide-react';
 import { EmailCategoryList, Switch } from '../components/EmailPreferences.tsx';
-import { ImageUploadButton } from '../components/ImageUpload.tsx';
 import { CenteredShell as AuthShell } from '../components/CenteredShell.tsx';
 import { Alert, Avatar, Badge, Button, buttonClass, Card, errorMessage, Field, Input, Page, Textarea } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
@@ -30,49 +29,21 @@ function SettingsSection({ id, icon, title, description, children }: { id: strin
 }
 
 export function AccountPage() {
-  useDocumentTitle('Account');
-  const { user, setUser, applySession, signOut, settings, startCreating } = useSession();
+  useDocumentTitle('Account settings');
+  const { user, applySession, signOut } = useSession();
   const navigate = useNavigate();
-  const [showPhotoLink, setShowPhotoLink] = useState(false);
-  const [name, setName] = useState(user?.name ?? '');
-  const [bio, setBio] = useState(user?.bio ?? '');
-  const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl ?? '');
-  const [profileMsg, setProfileMsg] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
-  const [savingProfile, setSavingProfile] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [pwMsg, setPwMsg] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [savingPw, setSavingPw] = useState(false);
 
+  // The profile has its own page now; old links to #profile go there.
+  useEffect(() => {
+    if (window.location.hash === '#profile') navigate('/account/profile', { replace: true });
+  }, [navigate]);
+
   if (!user) return null;
   const writer = isPublisherRole(user.role);
-
-  const saveProfile = async () => {
-    setSavingProfile(true);
-    setProfileMsg(null);
-    try {
-      const r = await api.updateProfile({ name, bio, avatarUrl: avatarUrl || null });
-      setUser(r.user);
-      setProfileMsg({ tone: 'success', text: 'Profile saved.' });
-    } catch (err) {
-      setProfileMsg({ tone: 'error', text: errorMessage(err) });
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  // A new photo is saved straight away, so it is not lost if the page is left before "Save profile".
-  const savePhoto = async (url: string | null) => {
-    setAvatarUrl(url ?? '');
-    setProfileMsg(null);
-    try {
-      const r = await api.updateProfile({ avatarUrl: url });
-      setUser(r.user);
-      setProfileMsg({ tone: 'success', text: url ? 'Photo saved.' : 'Photo removed.' });
-    } catch (err) {
-      setProfileMsg({ tone: 'error', text: errorMessage(err) });
-    }
-  };
 
   const changePassword = async () => {
     setSavingPw(true);
@@ -96,7 +67,6 @@ export function AccountPage() {
   };
 
   const sections = [
-    { id: 'profile', label: 'Profile' },
     { id: 'password', label: 'Password' },
     { id: 'notifications', label: 'Notifications' },
     { id: 'email', label: 'Email' },
@@ -107,7 +77,7 @@ export function AccountPage() {
   return (
     <Page>
       <header className="flex flex-col sm:flex-row sm:items-center gap-5 pb-8 mb-10 border-b border-line">
-        {avatarUrl ? <img src={avatarUrl} alt="" className="w-16 h-16 rounded-full object-cover ring-1 ring-line" /> : <Avatar name={user.name} size={64} />}
+        {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="w-16 h-16 rounded-full object-cover ring-1 ring-line" /> : <Avatar name={user.name} size={64} />}
         <div className="min-w-0 flex-1">
           <div className="eyebrow text-brass-ink">Account settings</div>
           <h1 className="mt-1.5 text-[32px] sm:text-[38px] leading-tight font-medium text-ink truncate">{user.name}</h1>
@@ -148,75 +118,14 @@ export function AccountPage() {
         </nav>
 
         <div>
-          <SettingsSection
-            id="profile"
-            icon={<UserRound className="w-4 h-4" />}
-            title="Profile"
-            description={
-              writer
-                ? 'Readers see your name, photo and biography on your author page and beside every story you publish.'
-                : 'Your name and photo appear next to any comments you post.'
-            }
-          >
-            {!writer && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas/60 px-4 py-3">
-                <div className="text-[14px] text-ink-2">
-                  <strong className="text-ink">Want to write?</strong> Switch to a creator account to publish stories and videos, and earn from every read.
-                </div>
-                <Button variant="gold" size="sm" onClick={() => startCreating()}>
-                  <PenTool className="w-3.5 h-3.5" /> Start creating
-                </Button>
-              </div>
-            )}
-            <Field label="Photo" hint="A clear, square photo works best. JPG, PNG or WebP, up to 5 MB. It is saved as soon as it uploads.">
-              {(id) => (
-                <div className="flex flex-wrap items-center gap-4">
-                  {avatarUrl ? <img src={avatarUrl} alt="" className="w-16 h-16 rounded-full object-cover ring-1 ring-line" /> : <Avatar name={name || user.name} size={64} />}
-                  <div className="flex flex-col items-start gap-2 min-w-0 flex-1">
-                    <div className="flex flex-wrap gap-2">
-                      <ImageUploadButton kind="avatar" label={avatarUrl ? 'Change photo' : 'Upload photo'} onUploaded={(url) => savePhoto(url)} />
-                      {avatarUrl && (
-                        <Button variant="ghost" size="sm" onClick={() => savePhoto(null)}>
-                          Remove
-                        </Button>
-                      )}
-                    </div>
-                    {showPhotoLink || !settings?.uploadsEnabled ? (
-                      <Input id={id} value={avatarUrl} onChange={(e) => setAvatarUrl(e.target.value)} placeholder="Paste a link to a photo: https://…" className="w-full max-w-md" />
-                    ) : (
-                      <button type="button" onClick={() => setShowPhotoLink(true)} className="text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-ink cursor-pointer">
-                        Use a link instead
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </Field>
-            <Field label={writer ? 'Display name' : 'Name'}>{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />}</Field>
-            <Field label="Biography" hint={`${writer ? 'Shown on your author page. ' : ''}${600 - bio.length} characters left.`}>
-              {(id) => (
-                <Textarea
-                  id={id}
-                  rows={5}
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  maxLength={600}
-                  placeholder="A few lines about you: what you cover, where you have worked, and why readers should trust your work."
-                />
-              )}
-            </Field>
-            {profileMsg && <Alert tone={profileMsg.tone}>{profileMsg.text}</Alert>}
-            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
-              {writer && (
-                <Link to={`/authors/${user.id}`} className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-ink-2 hover:text-ink">
-                  See your author page <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-              )}
-              <Button onClick={saveProfile} loading={savingProfile}>
-                Save profile
-              </Button>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-5 py-4 mb-10">
+            <div className="text-[14px] text-ink-2">
+              <strong className="text-ink">Your photo, biography and links</strong> are on your profile page{writer ? ', with your pen name and the areas you cover' : ''}.
             </div>
-          </SettingsSection>
+            <Link to="/account/profile" className={buttonClass('secondary', 'sm')}>
+              Edit my profile <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
 
           <SettingsSection id="password" icon={<KeyRound className="w-4 h-4" />} title="Password" description="Changing your password signs you out on every other device.">
             <Field label="Current password">

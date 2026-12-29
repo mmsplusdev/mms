@@ -1,5 +1,6 @@
 import { type Request, type Response, Router } from 'express';
 import type { AppContext } from '../context.ts';
+import { bylineOf } from '../services/profile.ts';
 
 /**
  * Server-rendered <head> tags for shareable pages (articles and author profiles),
@@ -115,10 +116,11 @@ export function createSeoRouter(ctx: AppContext, loadTemplate: TemplateLoader): 
 
   router.get('/authors/:id', async (req, res) => {
     const id = String(req.params.id);
-    const u = await ctx.db.one<{ id: string; name: string; bio: string; avatar_url: string | null }>(
-      "SELECT id, name, bio, avatar_url FROM users WHERE id = $1 AND role IN ('creator', 'publisher') AND status = 'active'",
+    const row = await ctx.db.one<{ id: string; name: string; pen_name: string; bio: string; avatar_url: string | null }>(
+      "SELECT id, name, pen_name, bio, avatar_url FROM users WHERE id = $1 AND role IN ('creator', 'publisher') AND status = 'active'",
       [id]
     );
+    const u = row && { ...row, name: bylineOf(row) };
     if (!u) {
       await send(req, res, { title: 'Author not found — MMS PLUS', description: 'This author profile is not available.', url: `${base}/authors/${id}`, noindex: true }, 404);
       return;

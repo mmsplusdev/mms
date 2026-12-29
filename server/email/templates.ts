@@ -78,6 +78,7 @@ export type EmailTemplate =
       price?: string;
     }
   | { template: 'article_rejected'; name: string; title: string; note: string; link: string }
+  | { template: 'article_declined'; name: string; title: string; note: string; link: string }
   | { template: 'story_taken_down'; name: string; title: string; reason: string; link: string }
   | { template: 'story_reinstated'; name: string; title: string; link: string }
   | { template: 'appeal_received'; name: string; targetTitle: string }
@@ -602,16 +603,31 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
 
     case 'article_rejected':
       return spec('account', {
-        subject: `Changes needed: ${m.title}`,
+        subject: `Revision required: ${m.title}`,
         preheader: 'Your editor left a note. Make the changes and resubmit.',
         icon: 'triangle-alert',
-        eyebrow: 'Changes requested',
+        eyebrow: 'Revision required',
         title: 'Almost there',
         intro: `Hi ${first(m.name)}, an editor reviewed “${m.title}” and asked for a few changes before it can be published.`,
         blocks: [
           { type: 'quote', text: m.note, by: 'Your MMS PLUS editor' },
           { type: 'p', text: 'Make the changes in the studio and submit it again. It goes back to the front of the queue.' },
           { type: 'button', label: 'Edit the story', href: m.link },
+        ],
+      });
+
+    case 'article_declined':
+      return spec('account', {
+        subject: `Not accepted: ${m.title}`,
+        preheader: 'The editors decided not to publish this story. You can appeal.',
+        icon: 'triangle-alert',
+        eyebrow: 'Submission not accepted',
+        title: 'We won’t be publishing this story',
+        intro: `Hi ${first(m.name)}, thank you for sending “${m.title}” to MMS PLUS. Our editors reviewed it and decided not to publish it.`,
+        blocks: [
+          { type: 'quote', text: m.note, by: 'MMS PLUS editorial team' },
+          { type: 'callout', tone: 'info', title: 'Think we got it wrong?', text: 'You can appeal from your studio. A different editor reviews every appeal. Your other stories are not affected.' },
+          { type: 'button', label: 'Open my studio', href: m.link },
         ],
       });
 

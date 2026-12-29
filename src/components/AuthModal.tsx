@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { BookOpen, Building2, Check, PenTool } from 'lucide-react';
 import { BrandLogo, BrandMark } from './brand/Logo.tsx';
 import { api } from '../lib/api.ts';
 import { naira } from '../lib/format.ts';
+import { profileReminderSnoozed, profileSetupPath } from '../lib/profile.ts';
 import { isPublisherRole, useSession } from '../lib/session.tsx';
 import { Alert, Button, errorMessage, Field, Input, Modal } from './ui.tsx';
 
@@ -16,6 +17,7 @@ const ROLES = [
 export function AuthModal() {
   const { auth, closeAuth, applySession, settings, pendingInvite, openSwitch } = useSession();
   const navigate = useNavigate();
+  const location = useLocation();
   const [mode, setMode] = useState(auth.mode);
   const [role, setRole] = useState<(typeof ROLES)[number]['id']>(auth.role);
   const [name, setName] = useState('');
@@ -47,10 +49,17 @@ export function AuthModal() {
       setPassword('');
       closeAuth();
       // Someone who came to create goes to the studio, or is offered the switch if their account reads only.
+      // New accounts, and anyone who has not filled in their profile yet, complete it first.
+      const u = session.user;
+      const needsProfile = Boolean(u && !u.profileCompleted && !profileReminderSnoozed(u.id));
       const creating = mode === 'register' ? role !== 'reader' : auth.intent === 'create';
-      if (creating) {
-        if (isPublisherRole(session.user?.role)) navigate(mode === 'register' ? '/studio?welcome=1' : '/studio');
-        else openSwitch(auth.role === 'publisher' ? 'publisher' : 'creator');
+      if (creating && !isPublisherRole(u?.role)) {
+        openSwitch(auth.role === 'publisher' ? 'publisher' : 'creator');
+      } else if (creating) {
+        const studio = mode === 'register' ? '/studio?welcome=1' : '/studio';
+        navigate(needsProfile ? profileSetupPath(studio) : studio);
+      } else if (needsProfile) {
+        navigate(profileSetupPath(`${location.pathname}${location.search}`));
       }
     } catch (err) {
       setError(errorMessage(err));

@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { normalizeReferralCode, normalizeSignupRole, validateReferralAttribution } from '../../src/lib/walletEngine.ts';
-import type { StaffRole, UserProfile, UserRole, UserStatus } from '../../src/types/mms.ts';
+import { COVERAGE_AREAS } from '../../src/lib/coverage.ts';
+import type { ProfileLinks, StaffRole, UserProfile, UserRole, UserStatus } from '../../src/types/mms.ts';
 import { permissionsFor } from '../permissions.ts';
 import { readPrefs } from '../services/notify.ts';
+import { bylineOf, PROFILE_LINK_KEYS as SOCIAL_KEYS, readSocialLinks } from '../services/profile.ts';
 import {
   type AuthedRequest,
   clearSessionCookie,
@@ -40,7 +42,16 @@ export interface UserRow {
   created_at: string;
   notification_prefs?: unknown;
   terms_accepted_at?: string | null;
+  pen_name?: string;
+  phone?: string;
+  headline?: string;
+  location?: string;
+  website_url?: string | null;
+  social_links?: ProfileLinks | null;
+  expertise?: string[] | null;
+  profile_completed_at?: string | null;
 }
+
 
 export function toUserDto(u: UserRow, staffRoles: StaffRole[] = []): UserProfile {
   return {
@@ -58,6 +69,14 @@ export function toUserDto(u: UserRow, staffRoles: StaffRole[] = []): UserProfile
     staffRoles,
     permissions: u.status === 'active' ? permissionsFor(u.role, staffRoles) : [],
     notificationPrefs: readPrefs(u.notification_prefs),
+    penName: u.pen_name ?? '',
+    phone: u.phone ?? '',
+    headline: u.headline ?? '',
+    location: u.location ?? '',
+    websiteUrl: u.website_url ?? null,
+    socialLinks: readSocialLinks(u.social_links),
+    expertise: u.expertise ?? [],
+    profileCompleted: Boolean(u.profile_completed_at),
   };
 }
 
@@ -326,33 +345,72 @@ export function createAuthRouter(ctx: AppContext): Router {
     res.json(await startSession(res, updated));
   });
 
+  const httpsUrl = z.union([z.url({ protocol: /^https$/, message: 'Use a full https:// link.' }).max(300), z.literal('')]);
   router.patch('/profile', requireAuth, async (req: AuthedRequest, res) => {
     const body = parse(
       z.object({
-        name: z.string().trim().min(2).max(120).optional(),
+        name: z.string().trim().min(2, 'Your name must be at least 2 characters.').max(120).optional(),
+        penName: z.string().trim().max(80).optional(),
         bio: z.string().trim().max(600).optional(),
         avatarUrl: z.union([z.url().max(500), z.literal(''), z.null()]).optional(),
+        headline: z.string().trim().max(120).optional(),
+        location: z.string().trim().max(80).optional(),
+        phone: z
+          .string()
+          .trim()
+          .max(24)
+          .refine((v) => v === '' || /^\+?[0-9][0-9 ()-]{6,22}$/.test(v), 'Enter a phone number with digits only, for example +234 803 123 4567.')
+          .optional(),
+        websiteUrl: httpsUrl.optional(),
+        socialLinks: z.object(Object.fromEntries(SOCIAL_KEYS.map((k) => [k, httpsUrl.optional()]))).optional(),
+        expertise: z
+          .array(z.string().refine((t) => COVERAGE_AREAS.some((a) => a.tag === t), 'Choose areas from the list.'))
+          .max(5, 'Pick up to 5 areas.')
+          .optional(),
+        /** Sent by the "complete your profile" step: marks the profile as done. */
+        complete: z.boolean().optional(),
       }),
       req.body
     );
+    const me = req.authUser!;
+    const before = (await ctx.db.one<UserRow>('SELECT * FROM users WHERE id = $1', [me.id]))!;
+    const socialLinks =
+      body.socialLinks !== undefined
+        ? Object.fromEntries(Object.entries(body.socialLinks).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''))
+        : undefined;
     const user = (await ctx.db.one<UserRow>(
       `UPDATE users SET name = COALESCE($1, name), bio = COALESCE($2, bio),
-         avatar_url = CASE WHEN $3::boolean THEN NULLIF($4, '') ELSE avatar_url END
+         avatar_url = CASE WHEN $3::boolean THEN NULLIF($4, '') ELSE avatar_url END,
+         pen_name = COALESCE($6, pen_name), headline = COALESCE($7, headline), location = COALESCE($8, location),
+         phone = COALESCE($9, phone),
+         website_url = CASE WHEN $10::boolean THEN NULLIF($11, '') ELSE website_url END,
+         social_links = COALESCE($12::jsonb, social_links), expertise = COALESCE($13::text[], expertise),
+         profile_completed_at = CASE WHEN $14::boolean THEN COALESCE(profile_completed_at, now()) ELSE profile_completed_at END
        WHERE id = $5 RETURNING *`,
-      [body.name ?? null, body.bio ?? null, body.avatarUrl !== undefined, body.avatarUrl ?? '', req.authUser!.id]
+      [
+        body.name ?? null,
+        body.bio ?? null,
+        body.avatarUrl !== undefined,
+        body.avatarUrl ?? '',
+        me.id,
+        body.penName ?? null,
+        body.headline ?? null,
+        body.location ?? null,
+        body.phone ?? null,
+        body.websiteUrl !== undefined,
+        body.websiteUrl ?? '',
+        socialLinks ? JSON.stringify(socialLinks) : null,
+        body.expertise ?? null,
+        body.complete === true,
+      ]
     ))!;
-    if (body.name) {
+    if (bylineOf(user) !== bylineOf(before)) {
       // Keep the denormalised byline on the author's articles in step.
-      await ctx.db.query('UPDATE articles SET author_name = $1 WHERE author_id = $2', [body.name, user.id]);
+      await ctx.db.query('UPDATE articles SET author_name = $1 WHERE author_id = $2', [bylineOf(user), user.id]);
     }
     res.json({ user: toUserDto(user, await loadStaffRoles(ctx.db, user.id)) });
   });
 
-  /**
-   * A reader starts creating: the account becomes a creator (or publisher) account,
-   * the same choice sign-up offers. The wallet, library and follows stay as they are,
-   * and stories still go through editorial review before they are published.
-   */
   router.post('/start-creating', requireAuth, async (req: AuthedRequest, res) => {
     const { role } = parse(z.object({ role: z.enum(['creator', 'publisher']).default('creator') }), req.body ?? {});
     const me = req.authUser!;

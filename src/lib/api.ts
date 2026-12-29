@@ -50,6 +50,9 @@ import type {
   RefundRequestRecord,
   UnlockedArticleRecord,
   UserProfile,
+  ProfileLinks,
+  StoryFormat,
+  SubmissionDeclaration,
   WalletSummary,
   WithdrawalRecord,
 } from '../types/mms.ts';
@@ -177,6 +180,26 @@ export interface ArticleInput {
   video: VideoInput | null;
   attachmentAssetId: string | null;
   rightsDeclared: boolean;
+  summary: string;
+  storyFormat: StoryFormat | null;
+  isContinuation: boolean;
+  chapterNumber: number | null;
+  declarations: SubmissionDeclaration[];
+}
+
+export interface ProfileInput {
+  name?: string;
+  penName?: string;
+  bio?: string;
+  avatarUrl?: string | null;
+  headline?: string;
+  location?: string;
+  phone?: string;
+  websiteUrl?: string;
+  socialLinks?: ProfileLinks;
+  expertise?: string[];
+  /** Marks the profile as done after the first-login setup. */
+  complete?: boolean;
 }
 
 export interface CampaignPaymentResult {
@@ -244,8 +267,7 @@ export const api = {
   resetPassword: (token: string, password: string) => post<{ ok: true; message: string }>('/auth/reset-password', { token, password }),
   changePassword: (currentPassword: string, newPassword: string) =>
     post<SessionPayload>('/auth/change-password', { currentPassword, newPassword }),
-  updateProfile: (input: { name?: string; bio?: string; avatarUrl?: string | null }) =>
-    patch<{ user: UserProfile }>('/auth/profile', input),
+  updateProfile: (input: ProfileInput) => patch<{ user: UserProfile }>('/auth/profile', input),
   /** Turns a reader account into a creator or publisher account. */
   startCreating: (role: 'creator' | 'publisher') => post<SessionPayload>('/auth/start-creating', { role }),
 
@@ -414,8 +436,14 @@ export const api = {
     setUserRole: (userId: string, role: 'reader' | 'creator' | 'publisher') => patch<{ ok: true }>(`/admin/users/${userId}/role`, { role }),
     setFraudAlert: (id: string, status: 'open' | 'resolved') => patch<{ ok: true }>(`/admin/fraud-alerts/${id}`, { status }),
     articles: (status: string) => get<{ articles: AdminArticleRow[] }>(`/admin/articles${qs({ status, limit: 100 })}`),
-    approveArticle: (id: string) => post<{ ok: true }>(`/admin/articles/${id}/approve`),
+    /** Publishes straight away unless publish is false, which leaves it Approved for later. */
+    approveArticle: (id: string, publish = true) => post<{ ok: true; status: string }>(`/admin/articles/${id}/approve`, { publish }),
+    startReview: (id: string) => post<{ ok: true }>(`/admin/articles/${id}/start-review`),
+    articleCounts: () => get<{ counts: Record<string, number> }>('/admin/articles/counts'),
+    /** Revision required: back to the writer with a note. */
     rejectArticle: (id: string, note: string) => post<{ ok: true }>(`/admin/articles/${id}/reject`, { note }),
+    /** Rejected: final, though the writer can appeal. */
+    declineArticle: (id: string, note: string) => post<{ ok: true }>(`/admin/articles/${id}/decline`, { note }),
     archiveArticle: (id: string, reason: string) => post<{ ok: true }>(`/admin/articles/${id}/archive`, { reason }),
     restoreArticle: (id: string) => post<{ ok: true }>(`/admin/articles/${id}/restore`),
     featureArticle: (id: string, isFeatured: boolean, featuredRank = 10) =>

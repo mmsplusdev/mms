@@ -94,7 +94,9 @@ function inAppFor(m: EmailTemplate): { kind: NotificationKind; title: string; bo
     case 'article_approved':
       return { kind: 'content_approved', title: `Published: ${m.title}`, body: 'An editor approved your story. It is now live.', link: m.link.replace(/^https?:\/\/[^/]+/, '') };
     case 'article_rejected':
-      return { kind: 'content_rejected', title: `Changes requested: ${m.title}`, body: m.note, link: m.link.replace(/^https?:\/\/[^/]+/, '') };
+      return { kind: 'content_rejected', title: `Revision required: ${m.title}`, body: m.note, link: m.link.replace(/^https?:\/\/[^/]+/, '') };
+    case 'article_declined':
+      return { kind: 'content_rejected', title: `Not accepted: ${m.title}`, body: m.note, link: m.link.replace(/^https?:\/\/[^/]+/, '') };
     case 'refund_resolved':
       return {
         kind: 'refund_resolved',

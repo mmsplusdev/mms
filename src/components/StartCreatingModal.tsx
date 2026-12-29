@@ -5,6 +5,7 @@ import { api } from '../lib/api.ts';
 import { type CreatorRole, useSession } from '../lib/session.tsx';
 import { CREATOR_REVENUE_SHARE } from '../lib/walletEngine.ts';
 import { Alert, Button, errorMessage, Modal } from './ui.tsx';
+import { profileReminderSnoozed, profileSetupPath } from '../lib/profile.ts';
 
 const CHOICES: Array<{ id: CreatorRole; label: string; blurb: string; icon: typeof PenTool }> = [
   { id: 'creator', label: 'Creator', blurb: 'I write under my own name', icon: PenTool },
@@ -29,9 +30,12 @@ export function StartCreatingModal() {
     setBusy(true);
     setError(null);
     try {
-      applySession(await api.startCreating(role));
+      const session = await api.startCreating(role);
+      applySession(session);
       closeSwitch();
-      navigate('/studio?welcome=1');
+      // A writer's photo and biography appear on every story, so an unfinished profile comes first.
+      const u = session.user;
+      navigate(u && !u.profileCompleted && !profileReminderSnoozed(u.id) ? profileSetupPath('/studio?welcome=1') : '/studio?welcome=1');
     } catch (err) {
       setError(errorMessage(err));
     } finally {

@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Link, Outlet, Route, Routes, useLocation } from 'react-router';
-import { MailWarning } from 'lucide-react';
+import { MailWarning, UserRound, X } from 'lucide-react';
 import { AuthModal } from './components/AuthModal.tsx';
 import { BuyCreditsModal } from './components/BuyCreditsModal.tsx';
+import { DashboardLayout } from './components/DashboardLayout.tsx';
 import { StartCreatingModal } from './components/StartCreatingModal.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { BrandLogo, BrandMark } from './components/brand/Logo.tsx';
@@ -19,13 +20,16 @@ import { CatalogPage } from './pages/CatalogPage.tsx';
 import { HistoryPage, NotificationsPage, SupportPage, SupportTicketPage } from './pages/EngagementPages.tsx';
 import { PrivacyPage, TermsPage } from './pages/LegalPages.tsx';
 import { PaymentCallbackPage } from './pages/PaymentCallbackPage.tsx';
+import { ProfilePage } from './pages/ProfilePage.tsx';
 import { ReferralsPage } from './pages/ReferralsPage.tsx';
 import { WalletPage } from './pages/WalletPage.tsx';
-import { ARTICLE_CATEGORIES, type UserRole } from './types/mms.ts';
+import { profileReminderSnoozed, snoozeProfileReminder } from './lib/profile.ts';
+import { ARTICLE_CATEGORIES, type Permission, type UserRole } from './types/mms.ts';
 
 // Loaded on demand: the article reader (Markdown renderer) and the writer and admin screens.
 const ArticlePage = lazy(() => import('./pages/ArticlePage.tsx').then((m) => ({ default: m.ArticlePage })));
 const AdminPage = lazy(() => import('./pages/admin/AdminPage.tsx').then((m) => ({ default: m.AdminPage })));
+const EditorialPage = lazy(() => import('./pages/admin/EditorialPage.tsx').then((m) => ({ default: m.EditorialPage })));
 const StudioPage = lazy(() => import('./pages/StudioPage.tsx').then((m) => ({ default: m.StudioPage })));
 const ArticleEditorPage = lazy(() => import('./pages/ArticleEditorPage.tsx').then((m) => ({ default: m.ArticleEditorPage })));
 const AdsPage = lazy(() => import('./pages/ads/AdsPage.tsx').then((m) => ({ default: m.AdsPage })));
@@ -52,27 +56,37 @@ export default function App() {
             <Route path="terms" element={<TermsPage />} />
             <Route path="privacy" element={<PrivacyPage />} />
             <Route element={<RequireAuth />}>
-              <Route path="wallet" element={<WalletPage />} />
-              <Route path="bookmarks" element={<BookmarksPage />} />
-              <Route path="referrals" element={<ReferralsPage />} />
-              <Route path="account" element={<AccountPage />} />
-              <Route path="notifications" element={<NotificationsPage />} />
-              <Route path="history" element={<HistoryPage />} />
-              <Route path="support" element={<SupportPage />} />
-              <Route path="support/:id" element={<SupportTicketPage />} />
-              <Route path="ads" element={<AdsPage />} />
-              <Route path="ads/new" element={<CampaignEditorPage />} />
-              <Route path="ads/campaigns/:id" element={<CampaignPage />} />
-              <Route path="ads/campaigns/:id/edit" element={<CampaignEditorPage />} />
+              {/* The signed-in dashboard: a menu down the left, the page on the right. */}
+              <Route element={<DashboardLayout />}>
+                <Route path="wallet" element={<WalletPage />} />
+                <Route path="bookmarks" element={<BookmarksPage />} />
+                <Route path="referrals" element={<ReferralsPage />} />
+                <Route path="account" element={<AccountPage />} />
+                <Route path="account/profile" element={<ProfilePage />} />
+                <Route path="notifications" element={<NotificationsPage />} />
+                <Route path="history" element={<HistoryPage />} />
+                <Route path="support" element={<SupportPage />} />
+                <Route path="support/:id" element={<SupportTicketPage />} />
+                <Route path="ads" element={<AdsPage />} />
+                <Route path="ads/new" element={<CampaignEditorPage />} />
+                <Route path="ads/campaigns/:id" element={<CampaignPage />} />
+                <Route path="ads/campaigns/:id/edit" element={<CampaignEditorPage />} />
+                <Route element={<RequireAuth roles={['creator', 'publisher', 'admin']} />}>
+                  <Route path="studio" element={<StudioPage />} />
+                </Route>
+              </Route>
               <Route path="ads/payment-callback" element={<AdsPaymentCallbackPage />} />
             </Route>
+            {/* Writing gets the full width of the screen. */}
             <Route element={<RequireAuth roles={['creator', 'publisher', 'admin']} />}>
-              <Route path="studio" element={<StudioPage />} />
               <Route path="studio/articles/new" element={<ArticleEditorPage />} />
               <Route path="studio/articles/:id/edit" element={<ArticleEditorPage />} />
             </Route>
             <Route element={<RequireAuth staff />}>
               <Route path="admin" element={<AdminPage />} />
+            </Route>
+            <Route element={<RequireAuth permission="moderation" />}>
+              <Route path="editorial" element={<EditorialPage />} />
             </Route>
             <Route path="*" element={<NotFound />} />
           </Route>
@@ -121,6 +135,7 @@ function Layout() {
       </a>
       <TopBar theme={theme} onToggleTheme={toggle} />
       <VerifyEmailBanner />
+      <ProfileReminder />
       <main id="main" className="flex-1">
         <Suspense fallback={<Page><Spinner /></Page>}>
           <Outlet />
@@ -134,7 +149,7 @@ function Layout() {
   );
 }
 
-function RequireAuth({ roles, staff = false }: { roles?: UserRole[]; staff?: boolean }) {
+function RequireAuth({ roles, staff = false, permission }: { roles?: UserRole[]; staff?: boolean; permission?: Permission }) {
   const { user, loading, openAuth, startCreating } = useSession();
   if (loading) return <Page><Spinner /></Page>;
   if (!user) {
@@ -156,7 +171,7 @@ function RequireAuth({ roles, staff = false }: { roles?: UserRole[]; staff?: boo
       </Page>
     );
   }
-  if (staff && !user.permissions.length) {
+  if ((staff && !user.permissions.length) || (permission && !user.permissions.includes(permission))) {
     return (
       <Page narrow>
         <EmptyState title="For the MMS PLUS team">This area is only open to MMS PLUS staff: editors, finance and administrators.</EmptyState>
@@ -185,6 +200,41 @@ function RequireAuth({ roles, staff = false }: { roles?: UserRole[]; staff?: boo
     );
   }
   return <Outlet />;
+}
+
+/** Until the profile is filled in, a quiet reminder under the top bar. "Not now" hides it for a week. */
+function ProfileReminder() {
+  const { user } = useSession();
+  const { pathname } = useLocation();
+  const [, setHidden] = useState(0);
+  if (!user || user.profileCompleted || !user.emailVerified || pathname === '/account/profile' || profileReminderSnoozed(user.id)) return null;
+  return (
+    <div className="bg-surface border-b border-line text-[13px] text-ink">
+      <div className="max-w-page mx-auto px-5 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <span className="inline-flex items-center gap-2">
+          <UserRound className="w-4 h-4 text-brass-ink shrink-0" />
+          <span>Complete your profile: add a photo and a short biography so {isPublisherRole(user.role) ? 'readers and editors' : 'the community'} know who you are.</span>
+        </span>
+        <span className="flex items-center gap-3">
+          <Link to="/account/profile" className="font-semibold text-ink underline underline-offset-2 decoration-gold">
+            Complete my profile
+          </Link>
+          <button
+            type="button"
+            aria-label="Remind me later"
+            title="Remind me later"
+            onClick={() => {
+              snoozeProfileReminder(user.id);
+              setHidden((n) => n + 1);
+            }}
+            className="p-1 rounded text-ink-3 hover:text-ink hover:bg-surface-2 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </span>
+      </div>
+    </div>
+  );
 }
 
 function VerifyEmailBanner() {

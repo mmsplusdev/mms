@@ -1,20 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ArrowDown, ArrowUp, ChevronLeft, ExternalLink, FileText, Film, Image as ImageIcon, Lock, Newspaper, Trash2, Unlock, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, CheckCircle2, ChevronLeft, Circle, ExternalLink, FileText, FileUp, Film, Image as ImageIcon, Lock, Newspaper, Trash2, Unlock, X } from 'lucide-react';
 import { CoverArt } from '../components/art/CoverArt.tsx';
 import { CategoryLabel } from '../components/ArticleCard.tsx';
 import { ImageUploadButton } from '../components/ImageUpload.tsx';
 import { MarkdownEditor } from '../components/MarkdownEditor.tsx';
 import { formatBytes, formatDuration, MediaUploadButton } from '../components/MediaUpload.tsx';
 import { Alert, Badge, Button, buttonClass, Card, errorMessage, Field, Input, Page, Select, Skeleton, statusTone, Textarea } from '../components/ui.tsx';
+import { convertDocx, MAX_DOCX_BYTES, type ImportedDoc } from '../lib/docx.ts';
 import { getCategoryTheme } from '../lib/categoryTheme.ts';
 import { COVERAGE_AREAS, coverageLabel } from '../lib/coverage.ts';
 import { api, type ArticleInput } from '../lib/api.ts';
-import { ARTICLE_STATUS_LABEL, naira } from '../lib/format.ts';
+import { ARTICLE_STATUS_LABEL, date, naira } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
+import { countWords } from '../lib/text.ts';
 import { estimateReadTimeMinutes } from '../lib/walletEngine.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
-import { ARTICLE_CATEGORIES, CONTENT_TYPES, type ArticleCategory, type ContentType, type EditableArticle, type MediaAssetDto } from '../types/mms.ts';
+import {
+  ARTICLE_CATEGORIES,
+  CONTENT_TYPES,
+  IN_EDITORIAL_REVIEW,
+  STORY_FORMATS,
+  SUBMISSION_DECLARATIONS,
+  type ArticleCategory,
+  type ArticleStatus,
+  type ContentType,
+  type EditableArticle,
+  type MediaAssetDto,
+} from '../types/mms.ts';
 
 const EMPTY: Omit<ArticleInput, 'action'> = {
   title: '',
@@ -32,6 +45,11 @@ const EMPTY: Omit<ArticleInput, 'action'> = {
   video: null,
   attachmentAssetId: null,
   rightsDeclared: false,
+  summary: '',
+  storyFormat: null,
+  isContinuation: false,
+  chapterNumber: null,
+  declarations: [],
 };
 
 const FORMAT_ICON: Record<ContentType, typeof Newspaper> = { article: Newspaper, photo: ImageIcon, video: Film, report: FileText };
@@ -81,6 +99,11 @@ export function ArticleEditorPage() {
           video: article.video,
           attachmentAssetId: article.attachment?.id ?? null,
           rightsDeclared: article.rightsDeclared,
+          summary: article.summary,
+          storyFormat: article.storyFormat,
+          isContinuation: article.isContinuation,
+          chapterNumber: article.chapterNumber,
+          declarations: article.declarations,
         });
         setAssets({ attachment: article.attachment, video: article.videoAsset, captions: article.captionsAsset });
       })
@@ -95,11 +118,14 @@ export function ArticleEditorPage() {
     setError(null);
     setNotice(null);
     try {
-      const input = { ...form, action };
+      const input = { ...form, rightsDeclared: form.rightsDeclared || form.declarations.includes('ownership'), action };
       const r = isNew ? await api.createArticle(input) : await api.updateArticle(id!, input);
       if (isNew) {
         if (r.status === 'draft') navigate(`/studio/articles/${r.articleId}/edit`, { replace: true });
-        else navigate('/studio', { state: { notice: r.status === 'published' ? 'Your story is live.' : 'Story sent for review.' } });
+        else
+          navigate('/studio?tab=stories', {
+            state: { notice: r.status === 'published' ? 'Your story is live.' : 'Submitted for editorial review. We have emailed you a receipt, and the editors have been told.' },
+          });
         return;
       }
       setExisting((e) => (e ? { ...e, status: r.status, reviewNote: r.status === 'pending_review' ? null : e.reviewNote } : e));
@@ -107,7 +133,7 @@ export function ArticleEditorPage() {
         r.status === 'published'
           ? 'Saved. Your story is live.'
           : r.status === 'pending_review'
-            ? 'Sent for review. We’ll email you when an editor has looked at it.'
+            ? 'Submitted for editorial review. We’ll email you when an editor has decided.'
             : 'Draft saved.'
       );
     } catch (err) {
@@ -132,9 +158,12 @@ export function ArticleEditorPage() {
   const cost = isFree ? 0 : (existing?.priceCredits ?? settings?.categoryCredits[form.category as ArticleCategory]);
   const hasMedia = form.gallery.length > 0 || Boolean(form.video) || Boolean(form.attachmentAssetId) || Boolean(form.coverImageUrl);
   const creditValue = settings?.creditValueNaira ?? 10;
-  const submitLabel = status === 'published' ? 'Save changes' : status === 'pending_review' ? 'Update submission' : 'Submit for review';
+  const submitLabel =
+    status === 'published' ? 'Save changes' : IN_EDITORIAL_REVIEW.includes(status) ? 'Update submission' : 'Submit for editorial review';
+  const summaryWords = countWords(form.summary);
+  const needsChapter = form.storyFormat === 'chapter' || form.isContinuation;
   const words = `${form.previewContent} ${form.fullContent}`.trim().split(/\s+/).filter(Boolean).length;
-  const locked = Boolean(saving) || status === 'archived' || status === 'taken_down';
+  const locked = Boolean(saving) || status === 'archived' || status === 'taken_down' || status === 'declined';
 
   return (
     <>
@@ -158,7 +187,7 @@ export function ArticleEditorPage() {
                 </Link>
               </span>
             )}
-            {status !== 'published' && (
+            {status !== 'published' && status !== 'approved' && (
               <Button variant="secondary" size="sm" onClick={() => save('draft')} loading={saving === 'draft'} disabled={locked}>
                 Save draft
               </Button>
@@ -175,9 +204,19 @@ export function ArticleEditorPage() {
           {user && !user.emailVerified && <Alert tone="warning">You can save drafts now. Confirm your email address before submitting a story for review.</Alert>}
           {existing?.status === 'rejected' && existing.reviewNote && (
             <Alert tone="warning">
-              <strong>Editor's note:</strong> {existing.reviewNote}
+              <strong>Revision required.</strong> {existing.reviewNote} Make the changes, then submit the story again.
             </Alert>
           )}
+          {existing?.status === 'declined' && (
+            <Alert tone="error">
+              <strong>Not accepted.</strong> {existing.reviewNote ?? 'The editors decided not to publish this story.'} If you think this is wrong, appeal from{' '}
+              <Link to="/studio?tab=stories" className="underline">
+                My stories
+              </Link>
+              .
+            </Alert>
+          )}
+          {existing?.status === 'approved' && <Alert tone="success">The editors approved this story. Changing it now sends it back to them for another look.</Alert>}
           {existing?.status === 'archived' && <Alert tone="info">This story is archived. Restore it from the studio to edit it.</Alert>}
           {existing?.status === 'taken_down' && (
             <Alert tone="error">
@@ -193,6 +232,114 @@ export function ArticleEditorPage() {
         </div>
 
         <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-8 items-start">
+          <div className="space-y-6 min-w-0">
+            {/* The submission form, section by section */}
+            <header className="rounded-xl bg-midnight text-paper px-6 py-6 sm:px-8 grain relative overflow-hidden">
+              <div className="relative">
+                <div className="eyebrow text-gold">MMS PLUS · Official submission form</div>
+                <h2 className="mt-2 font-serif text-[28px] sm:text-[32px] leading-tight">Story submission</h2>
+                <p className="mt-2 max-w-xl text-[14.5px] leading-relaxed text-mist">
+                  Welcome to MMS PLUS. Complete the details below and attach your story for editorial review. You can save a draft at any point.
+                </p>
+              </div>
+            </header>
+
+            <FormSection n={1} title="Author details" note="From your profile. The editors use these to reach you.">
+              <AuthorDetails />
+            </FormSection>
+
+            <FormSection n={2} title="Story details">
+              <Field label="Story category">
+                {(fid) => (
+                  <Select id={fid} value={form.category} onChange={(e) => set('category', e.target.value as ArticleCategory)}>
+                    {ARTICLE_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {getCategoryTheme(c).short}
+                        {isFree ? '' : ` · ${settings?.categoryCredits[c] ?? '—'} credits to unlock`}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              <fieldset>
+                <legend className="text-[13px] font-medium text-ink-2 mb-2">Story format</legend>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {STORY_FORMATS.map((f) => {
+                    const on = form.storyFormat === f.id;
+                    return (
+                      <label
+                        key={f.id}
+                        className={`flex items-center justify-center text-center rounded-lg border px-3 py-2.5 text-[13.5px] cursor-pointer transition-colors ${on ? 'border-ink bg-surface-2/60 font-semibold text-ink' : 'border-line text-ink-2 hover:border-line-2'}`}
+                      >
+                        <input type="radio" name="story-format" value={f.id} checked={on} onChange={() => set('storyFormat', f.id)} className="sr-only" />
+                        {f.label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+              <div className="grid sm:grid-cols-[minmax(0,1fr)_180px] gap-5 items-start">
+                <fieldset>
+                  <legend className="text-[13px] font-medium text-ink-2 mb-2">Is this a new story or a continuation?</legend>
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-surface-2 p-1 max-w-sm">
+                    {[false, true].map((cont) => (
+                      <label key={String(cont)} className={`text-center rounded-md py-1.5 text-[13px] cursor-pointer ${form.isContinuation === cont ? 'bg-surface shadow-sm font-semibold text-ink' : 'text-ink-3'}`}>
+                        <input type="radio" name="continuation" className="sr-only" checked={form.isContinuation === cont} onChange={() => set('isContinuation', cont)} />
+                        {cont ? 'Continuation' : 'New story'}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                <Field label={needsChapter ? 'Chapter number' : 'Chapter number (if applicable)'}>
+                  {(fid) => (
+                    <Input
+                      id={fid}
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={form.chapterNumber ?? ''}
+                      onChange={(e) => set('chapterNumber', e.target.value ? Number(e.target.value) : null)}
+                      placeholder={needsChapter ? 'Required' : '—'}
+                    />
+                  )}
+                </Field>
+              </div>
+            </FormSection>
+
+            <FormSection n={3} title="Story summary" note="Briefly describe your story in 100–200 words. Only the editors see it.">
+              <Field
+                label="Summary"
+                hint={
+                  <span className={summaryWords === 0 ? '' : summaryWords < 100 || summaryWords > 200 ? 'text-caution font-medium' : 'text-positive font-medium'}>
+                    {summaryWords} of 100–200 words
+                    {summaryWords > 0 && summaryWords < 100 ? ` · ${100 - summaryWords} more to go` : summaryWords > 200 ? ` · ${summaryWords - 200} too many` : ''}
+                  </span>
+                }
+              >
+                {(fid) => (
+                  <Textarea id={fid} rows={6} value={form.summary} maxLength={2000} onChange={(e) => set('summary', e.target.value)} placeholder="Write your summary here: what the story is about, who is in it and why it matters now." />
+                )}
+              </Field>
+            </FormSection>
+
+            <FormSection n={4} title="Your story" note="Upload your Word manuscript, or write and edit it here.">
+              <WordImport
+                hasText={Boolean(form.fullContent.trim() || form.previewContent.trim())}
+                disabled={locked}
+                onImported={(doc) => {
+                  setForm((f) => ({
+                    ...f,
+                    title: f.title || doc.title,
+                    previewContent: doc.preview,
+                    fullContent: doc.body,
+                    readTimeMinutes: estimateReadTimeMinutes(`${doc.preview}\n${doc.body}`),
+                  }));
+                  setNotice(`Imported ${doc.fileName}: ${doc.words.toLocaleString('en-NG')} words. Check the free preview and the full story below.${doc.droppedImages ? ' Pictures in the file were not imported; add them as the cover or in a photo story.' : ''}`);
+                }}
+                onError={setError}
+              />
+            </FormSection>
+
           {/* The manuscript */}
           <Card className="px-5 py-7 sm:px-10 sm:py-10">
             <CategoryLabel category={form.category} />
@@ -289,20 +436,74 @@ export function ArticleEditorPage() {
               </Field>
             </div>
 
-            <label className={`mt-6 flex items-start gap-3 rounded-lg border p-4 cursor-pointer ${form.rightsDeclared ? 'border-positive/40 bg-positive-soft/40' : 'border-line'}`}>
-              <input type="checkbox" className="mt-1 accent-[var(--color-brass)] w-4 h-4" checked={form.rightsDeclared} onChange={(e) => set('rightsDeclared', e.target.checked)} />
-              <span className="text-[13.5px] leading-relaxed text-ink-2">
-                <strong className="text-ink">I own or have permission to publish everything in this story</strong>, including photos, video and files. Material that breaks
-                copyright can be taken down. {hasMedia ? 'Required for stories with images, video or files.' : ''}
-              </span>
-            </label>
           </Card>
 
+            <FormSection n={5} title="Author declaration" note="Please confirm each statement. All five are needed to submit.">
+              <div className="space-y-2">
+                {SUBMISSION_DECLARATIONS.map((d) => {
+                  const on = form.declarations.includes(d.id);
+                  return (
+                    <label key={d.id} className={`flex items-start gap-3 rounded-lg border px-4 py-3 cursor-pointer ${on ? 'border-positive/40 bg-positive-soft/40' : 'border-line hover:border-line-2'}`}>
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 accent-[var(--color-brass)] w-4 h-4 shrink-0"
+                        checked={on}
+                        onChange={(e) => set('declarations', e.target.checked ? [...form.declarations, d.id] : form.declarations.filter((x) => x !== d.id))}
+                      />
+                      <span className="text-[14px] leading-snug text-ink">{d.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {hasMedia && <p className="text-xs text-ink-3">The first statement covers every photo, video and file in the story too. Material that breaks copyright can be taken down.</p>}
+            </FormSection>
+
+            <FormSection n={6} title="Submit">
+              <dl className="grid sm:grid-cols-2 gap-4">
+                <div className="rounded-lg border border-line px-4 py-3">
+                  <dt className="text-xs text-ink-3">Author's name</dt>
+                  <dd className="mt-0.5 text-[15px] font-medium text-ink">{user?.penName || user?.name}</dd>
+                </div>
+                <div className="rounded-lg border border-line px-4 py-3">
+                  <dt className="text-xs text-ink-3">Submission date</dt>
+                  <dd className="mt-0.5 text-[15px] font-medium text-ink">{date(existing?.submittedAt ?? new Date().toISOString())}</dd>
+                </div>
+              </dl>
+              <SubmitChecklist
+                items={[
+                  { label: 'Summary of 100–200 words', done: summaryWords >= 100 && summaryWords <= 200 },
+                  { label: 'Story format chosen', done: Boolean(form.storyFormat) },
+                  ...(needsChapter ? [{ label: 'Chapter number', done: Boolean(form.chapterNumber) }] : []),
+                  { label: 'Story title and text', done: form.title.trim().length >= 5 && form.fullContent.trim().length >= 40 },
+                  { label: 'All five declarations ticked', done: SUBMISSION_DECLARATIONS.every((d) => form.declarations.includes(d.id)) },
+                ]}
+              />
+              <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+                {status !== 'published' && status !== 'approved' && (
+                  <Button variant="secondary" onClick={() => save('draft')} loading={saving === 'draft'} disabled={locked}>
+                    Save draft
+                  </Button>
+                )}
+                <Button size="lg" onClick={() => save('submit')} loading={saving === 'submit'} disabled={locked} className="uppercase tracking-[0.06em]">
+                  {submitLabel}
+                </Button>
+              </div>
+            </FormSection>
+
+            <p className="text-center text-[12.5px] text-ink-3 pb-2">
+              <span className="eyebrow text-ink-2">MMS Editorial Department</span>
+              <br />
+              Your story. Our editorial process. Quality before publication.
+            </p>
+          </div>
+
           {/* Settings */}
-          <aside className="space-y-4 lg:sticky lg:top-[8.5rem]">
+          <aside className="space-y-4 min-w-0">
+            <SubmissionTracker status={status} />
+            <WhatHappensNext />
             <Card className="p-5">
               <fieldset>
-                <legend className="text-[13px] font-medium text-ink-2 mb-2.5">Format</legend>
+                <legend className="text-[13px] font-medium text-ink-2 mb-2.5">Story type</legend>
                 <div className="grid grid-cols-2 gap-1.5">
                   {CONTENT_TYPES.map((t) => {
                     const Icon = FORMAT_ICON[t.id];
@@ -343,28 +544,7 @@ export function ArticleEditorPage() {
             </Card>
 
             <Card className="p-5">
-              <fieldset>
-                <legend className="text-[13px] font-medium text-ink-2 mb-2.5">Section</legend>
-                <div className="space-y-1.5">
-                  {ARTICLE_CATEGORIES.map((c) => {
-                    const t = getCategoryTheme(c);
-                    const on = form.category === c;
-                    return (
-                      <label
-                        key={c}
-                        className={`flex items-center gap-3 rounded-md border px-3 py-2 cursor-pointer transition-colors ${on ? 'border-ink bg-surface-2/50' : 'border-line hover:border-line-2'}`}
-                      >
-                        <input type="radio" name="category" value={c} checked={on} onChange={() => set('category', c)} className="sr-only" />
-                        <span className={`w-2 h-2 rounded-full ${t.dot}`} aria-hidden="true" />
-                        <span className={`flex-1 text-sm ${on ? 'font-semibold text-ink' : 'text-ink-2'}`}>{t.short}</span>
-                        <span className="font-mono text-xs text-ink-3">{isFree ? 'free' : `${settings?.categoryCredits[c] ?? '—'} cr`}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </fieldset>
-
-              <div className="mt-5">
+              <div>
                 <Field label="Read time (minutes)">
                   {(fid) => (
                     <div className="flex gap-2">
@@ -705,5 +885,217 @@ function ReportEditor({ asset, onAsset }: { asset: MediaAssetDto | null; onAsset
         <MediaUploadButton kind="document" label={asset ? 'Replace PDF' : 'Upload PDF'} onAsset={onAsset} />
       </div>
     </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* The submission form's parts.                                        */
+/* ------------------------------------------------------------------ */
+
+/** A numbered section of the submission form. */
+function FormSection({ n, title, note, children }: { n: number; title: string; note?: string; children: React.ReactNode }) {
+  return (
+    <Card className="p-5 sm:p-7 space-y-5">
+      <div className="flex items-start gap-3">
+        <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-midnight text-gold text-[13px] font-semibold shrink-0" aria-hidden="true">
+          {n}
+        </span>
+        <div>
+          <h2 className="font-sans text-[15px] font-semibold uppercase tracking-[0.06em] text-ink">
+            <span className="sr-only">{n}. </span>
+            {title}
+          </h2>
+          {note && <p className="mt-0.5 text-[13px] text-ink-3">{note}</p>}
+        </div>
+      </div>
+      {children}
+    </Card>
+  );
+}
+
+/** Section 1: the writer's details, from their profile. */
+function AuthorDetails() {
+  const { user } = useSession();
+  if (!user) return null;
+  const rows: Array<[string, string | null]> = [
+    ['Full name', user.name],
+    ['Pen name (optional)', user.penName || null],
+    ['Email address', user.email],
+    ['Phone number', user.phone || null],
+  ];
+  return (
+    <div className="space-y-3">
+      <dl className="grid sm:grid-cols-2 gap-3">
+        {rows.map(([label, value]) => (
+          <div key={label} className="rounded-lg border border-line px-4 py-3">
+            <dt className="text-xs text-ink-3">{label}</dt>
+            <dd className={`mt-0.5 text-[14.5px] ${value ? 'font-medium text-ink' : 'text-ink-4'}`}>{value ?? 'Not added'}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!user.phone ? <p className="text-[13px] text-caution font-medium">Add a phone number so the editors can reach you about this story.</p> : <span />}
+        {/* A new tab, so nothing typed here is lost. */}
+        <a href="/account/profile" target="_blank" rel="noopener" className="inline-flex items-center gap-1 text-[13px] font-medium text-brass-ink hover:underline underline-offset-2">
+          Edit in my profile <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/** Section 4: upload a Word manuscript; its text goes into the editor below. */
+function WordImport({
+  hasText,
+  disabled,
+  onImported,
+  onError,
+}: {
+  hasText: boolean;
+  disabled: boolean;
+  onImported: (doc: ImportedDoc) => void;
+  onError: (msg: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const pick = async (file: File | undefined) => {
+    if (input.current) input.current.value = '';
+    if (!file) return;
+    if (!/\.docx$/i.test(file.name)) {
+      onError('Choose a Word document that ends in .docx. For an older .doc file, open it in Word and use Save As, then Word Document (.docx).');
+      return;
+    }
+    if (file.size > MAX_DOCX_BYTES) {
+      onError('That Word document is over 15 MB. Remove large pictures from it (add them here instead) and try again.');
+      return;
+    }
+    if (hasText && !window.confirm('Replace the free preview and story text below with this Word document?')) return;
+    setBusy(true);
+    try {
+      onImported(await convertDocx(file));
+    } catch {
+      onError('We could not read that Word document. Check that it opens in Word, save it again as .docx and try once more.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-lg border-2 border-dashed border-line-2 bg-canvas/60 p-5 sm:p-6">
+      <div className="flex flex-wrap items-start gap-4">
+        <span className="inline-flex items-center justify-center w-11 h-11 rounded-lg bg-brass-soft text-brass-ink shrink-0" aria-hidden="true">
+          <FileUp className="w-5 h-5" />
+        </span>
+        <div className="flex-1 min-w-[220px]">
+          <div className="text-[15px] font-semibold text-ink">Upload your story manuscript</div>
+          <p className="mt-1 text-[13.5px] text-ink-2">
+            Accepted format: <strong>Microsoft Word (.docx)</strong>. Its text goes into the editor below, so you can check it before you submit.
+          </p>
+          <div className="mt-3 text-[13px] text-ink-3">
+            <div className="font-medium text-ink-2">Recommended formatting</div>
+            <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">
+              <li>Font: Times New Roman</li>
+              <li>Size: 12pt</li>
+              <li>Line spacing: 1.5</li>
+            </ul>
+            <p className="mt-1.5">Ensure your document is readable and properly arranged before uploading.</p>
+          </div>
+        </div>
+        <Button variant="secondary" onClick={() => input.current?.click()} loading={busy} disabled={disabled}>
+          <FileUp className="w-4 h-4" /> Upload Word document
+        </Button>
+        <input
+          ref={input}
+          type="file"
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          className="sr-only"
+          tabIndex={-1}
+          aria-label="Word document"
+          onChange={(e) => pick(e.target.files?.[0])}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** What is still missing before the story can go to the editors. */
+function SubmitChecklist({ items }: { items: Array<{ label: string; done: boolean }> }) {
+  return (
+    <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5" aria-label="Before you submit">
+      {items.map((i) => (
+        <li key={i.label} className={`flex items-center gap-2 text-[13.5px] ${i.done ? 'text-ink-2' : 'text-ink-3'}`}>
+          {i.done ? <CheckCircle2 className="w-4 h-4 text-positive shrink-0" /> : <Circle className="w-4 h-4 text-line-2 shrink-0" />}
+          {i.label}
+          <span className="sr-only">{i.done ? '(done)' : '(not done yet)'}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const TRACK: Array<{ id: ArticleStatus; label: string; hint: string }> = [
+  { id: 'pending_review', label: 'Submitted', hint: 'MMS has received your story.' },
+  { id: 'in_review', label: 'Under Review', hint: 'An editor is reading it.' },
+  { id: 'rejected', label: 'Revision Required', hint: 'Make the changes asked for, then resubmit.' },
+  { id: 'approved', label: 'Approved', hint: 'Accepted and waiting to go live.' },
+  { id: 'declined', label: 'Rejected', hint: 'Not accepted. You can appeal.' },
+  { id: 'published', label: 'Published', hint: 'Live for readers.' },
+];
+const MAIN_PATH: ArticleStatus[] = ['pending_review', 'in_review', 'approved', 'published'];
+
+/** Section 8: where the submission is. Every status a story can have, with the current one marked. */
+function SubmissionTracker({ status }: { status: ArticleStatus }) {
+  // Revision required and rejected both come after the review started.
+  const reached = MAIN_PATH.indexOf(status === 'rejected' || status === 'declined' ? 'in_review' : status);
+  return (
+    <Card className="p-5">
+      <h2 className="font-sans text-[13px] font-semibold uppercase tracking-[0.06em] text-ink">Track your submission</h2>
+      <p className="mt-1 text-xs text-ink-3">{status === 'draft' ? 'Not submitted yet. Your draft is saved only for you.' : 'You will get an email at each decision.'}</p>
+      <ol className="mt-4 space-y-3">
+        {TRACK.map((t) => {
+          const current = t.id === status;
+          const done = !current && MAIN_PATH.includes(t.id) && MAIN_PATH.indexOf(t.id) <= reached && reached >= 0;
+          const tone = current ? (t.id === 'declined' ? 'bg-negative' : t.id === 'rejected' ? 'bg-caution' : 'bg-gold') : done ? 'bg-positive' : 'bg-surface-2';
+          return (
+            <li key={t.id} className="flex items-start gap-3" aria-current={current ? 'step' : undefined}>
+              <span className={`mt-0.5 inline-flex items-center justify-center w-5 h-5 rounded-full shrink-0 ${tone} ${current ? 'ring-4 ring-gold/20' : ''}`} aria-hidden="true">
+                {done && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+              </span>
+              <div className="min-w-0">
+                <div className={`text-[13.5px] ${current ? 'font-semibold text-ink' : done ? 'text-ink-2' : 'text-ink-3'}`}>
+                  {t.label}
+                  {current && <span className="ml-2 rounded bg-ink px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-canvas">Now</span>}
+                </div>
+                {current && <div className="text-xs text-ink-3">{t.hint}</div>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </Card>
+  );
+}
+
+/** Section 7: what happens after the writer presses Submit. */
+function WhatHappensNext() {
+  const steps = [
+    'MMS receives your story.',
+    'The editor receives an email notification.',
+    'An automated quality check looks at length, summary and originality.',
+    'The editor reviews the manuscript.',
+    'You receive an approval or revision notification.',
+    'Approved stories proceed to publication.',
+  ];
+  return (
+    <Card className="p-5">
+      <h2 className="font-sans text-[13px] font-semibold uppercase tracking-[0.06em] text-ink">What happens next?</h2>
+      <ol className="mt-3 space-y-2">
+        {steps.map((step, i) => (
+          <li key={step} className="flex gap-2.5 text-[13px] leading-snug text-ink-2">
+            <span className="font-mono text-[12px] text-brass-ink w-4 shrink-0">{i + 1}.</span>
+            {step}
+          </li>
+        ))}
+      </ol>
+    </Card>
   );
 }

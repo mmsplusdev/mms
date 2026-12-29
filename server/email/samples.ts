@@ -70,7 +70,8 @@ export const EMAIL_CATALOG: CatalogEntry[] = [
       price: '30 credits',
     },
   },
-  { id: 'article_rejected', label: 'Changes requested', audience: 'Writers', when: 'When an editor sends a story back.', sample: { template: 'article_rejected', name: 'Chidi Okafor', title: STORY, note: 'Strong piece. Please add the source for the 2025 throughput figures and tighten the opening two paragraphs.', link: '/studio' } },
+  { id: 'article_declined', label: 'Submission rejected', audience: 'Writers', when: 'When editors decide not to publish a story.', sample: { template: 'article_declined', name: 'Chidi Okafor', title: STORY, note: 'This topic was covered in depth last week, and the piece does not add new reporting.', link: '/studio' } },
+  { id: 'article_rejected', label: 'Revision required', audience: 'Writers', when: 'When an editor sends a story back for changes.', sample: { template: 'article_rejected', name: 'Chidi Okafor', title: STORY, note: 'Strong piece. Please add the source for the 2025 throughput figures and tighten the opening two paragraphs.', link: '/studio' } },
   { id: 'story_taken_down', label: 'Story taken down', audience: 'Writers', when: 'When editors take a published story down.', sample: { template: 'story_taken_down', name: 'Chidi Okafor', title: STORY, reason: 'The story reproduces a paywalled report without permission.', link: '/studio' } },
   { id: 'story_reinstated', label: 'Story reinstated', audience: 'Writers', when: 'When a taken-down story is put back.', sample: { template: 'story_reinstated', name: 'Chidi Okafor', title: STORY, link: '/articles/lekki-deep-sea-corridor' } },
   { id: 'appeal_received', label: 'Appeal received', audience: 'Everyone', when: 'When someone appeals a decision.', sample: { template: 'appeal_received', name: 'Chidi Okafor', targetTitle: STORY } },
@@ -92,6 +93,6 @@ export const EMAIL_CATALOG: CatalogEntry[] = [
     label: 'Staff alerts',
     audience: 'Staff',
     when: 'New stories to review, reports, appeals, support tickets, refunds, payouts, campaigns, advertisers, fraud and privacy requests.',
-    sample: { template: 'staff_alert', name: 'Ngozi', kind: 'review', title: 'New story to review', summary: 'Chidi Okafor submitted a story for review.', details: [['Story', STORY], ['Writer', 'Chidi Okafor'], ['Section', 'Research & intelligence']], link: '/admin?tab=review' },
+    sample: { template: 'staff_alert', name: 'Ngozi', kind: 'review', title: 'New story to review', summary: 'Chidi Okafor submitted a story for review.', details: [['Story', STORY], ['Writer', 'Chidi Okafor'], ['Section', 'Research & intelligence']], link: '/editorial' },
   },
 ];

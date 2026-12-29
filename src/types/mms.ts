@@ -89,7 +89,50 @@ export const ARTICLE_CATEGORIES: ArticleCategory[] = [
   'Conference papers',
 ];
 
-export type ArticleStatus = 'draft' | 'pending_review' | 'published' | 'rejected' | 'archived' | 'taken_down';
+/**
+ * pending_review = Submitted, in_review = Under review, approved = Approved (not yet live),
+ * rejected = Revision required (the writer can resubmit), declined = Rejected (final, can be appealed).
+ */
+export type ArticleStatus = 'draft' | 'pending_review' | 'in_review' | 'approved' | 'published' | 'rejected' | 'declined' | 'archived' | 'taken_down';
+/** Statuses a story passes through between submission and the editors' decision. */
+export const IN_EDITORIAL_REVIEW: ArticleStatus[] = ['pending_review', 'in_review', 'approved'];
+
+export type StoryFormat = 'short' | 'series' | 'chapter' | 'full';
+export const STORY_FORMATS: Array<{ id: StoryFormat; label: string }> = [
+  { id: 'short', label: 'Short Story' },
+  { id: 'series', label: 'Series' },
+  { id: 'chapter', label: 'Chapter' },
+  { id: 'full', label: 'Full-Length Story' },
+];
+
+/** The author declaration on the submission form. Every box must be ticked to submit. */
+export const SUBMISSION_DECLARATIONS = [
+  { id: 'ownership', label: 'I own this story or have permission to submit it.' },
+  { id: 'original', label: 'My submission does not knowingly contain plagiarised content.' },
+  { id: 'ai_check', label: 'I agree with AI-assisted quality checks.' },
+  { id: 'human_review', label: 'I agree with the human editorial review.' },
+  { id: 'approval', label: 'I understand that publication requires editorial approval.' },
+] as const;
+export type SubmissionDeclaration = (typeof SUBMISSION_DECLARATIONS)[number]['id'];
+
+/** The automated check that runs on every submission, for the editors. */
+export interface QualityCheck {
+  ranAt: string;
+  wordCount: number;
+  summaryWords: number;
+  checks: Array<{ id: string; label: string; result: 'pass' | 'warn' | 'fail'; detail: string }>;
+  /** The published story that shares the most text with this one, if any shares a noticeable amount. */
+  closestMatch: { articleId: string; title: string; slug: string; overlapPercent: number } | null;
+}
+
+/** A writer's own pages, shown on their author page. */
+export interface ProfileLinks {
+  x?: string;
+  linkedin?: string;
+  facebook?: string;
+  instagram?: string;
+  youtube?: string;
+}
 export type ContentType = 'article' | 'photo' | 'video' | 'report';
 export type AccessType = 'free' | 'premium';
 
@@ -140,6 +183,18 @@ export interface UserProfile {
   staffRoles: StaffRole[];
   permissions: Permission[];
   notificationPrefs: NotificationPrefs;
+  /** The byline used instead of the full name, if set. */
+  penName: string;
+  /** Private: only the editors see it. */
+  phone: string;
+  /** One line under the name, for example "Maritime correspondent, Lagos". */
+  headline: string;
+  location: string;
+  websiteUrl: string | null;
+  socialLinks: ProfileLinks;
+  /** Coverage-area tags the writer covers. */
+  expertise: string[];
+  profileCompleted: boolean;
 }
 
 export interface WalletSummary {
@@ -237,6 +292,11 @@ export interface AuthorProfile {
   articleCount: number;
   followers: number;
   following: boolean;
+  headline: string;
+  location: string;
+  websiteUrl: string | null;
+  socialLinks: ProfileLinks;
+  expertise: string[];
 }
 
 export interface CreditTransaction {
@@ -451,6 +511,12 @@ export interface EditableArticle {
   /** Set by an admin; null means the category price applies. */
   priceCredits: number | null;
   takedownReason: string | null;
+  summary: string;
+  storyFormat: StoryFormat | null;
+  isContinuation: boolean;
+  chapterNumber: number | null;
+  declarations: SubmissionDeclaration[];
+  submittedAt: string | null;
 }
 
 export interface VideoInput {
@@ -614,6 +680,15 @@ export interface AdminArticleRow {
   takedownReason: string | null;
   rightsDeclared: boolean;
   openReports: number;
+  summary: string;
+  storyFormat: StoryFormat | null;
+  isContinuation: boolean;
+  chapterNumber: number | null;
+  declarationsAccepted: boolean;
+  qualityCheck: QualityCheck | null;
+  authorEmail: string;
+  authorPhone: string;
+  authorFullName: string;
 }
 
 export interface AuditLogEntry {

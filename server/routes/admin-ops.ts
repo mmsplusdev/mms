@@ -248,7 +248,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
     if (!ap || ap.status !== 'open') throw new HttpError(409, 'This appeal is already decided.');
     // The person who made the original decision should not judge the appeal.
     const original = await ctx.db.one<{ admin_id: string }>(
-      `SELECT admin_id FROM admin_audit_log WHERE target_id = $1 AND action IN ('article.reject', 'article.takedown', 'campaign.reject', 'advertiser.reject', 'advertiser.suspend')
+      `SELECT admin_id FROM admin_audit_log WHERE target_id = $1 AND action IN ('article.reject', 'article.decline', 'article.takedown', 'campaign.reject', 'advertiser.reject', 'advertiser.suspend')
        ORDER BY created_at DESC LIMIT 1`,
       [ap.target_id]
     );

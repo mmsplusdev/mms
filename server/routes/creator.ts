@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { formatShortDate, getNextThursdayDate, isLagosThursday, nairaToKobo, slugify } from '../../src/lib/walletEngine.ts';
 import type { ArticleCategory, CreatorDashboardData, EditableArticle } from '../../src/types/mms.ts';
-import { ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
+import { ARTICLE_CATEGORIES, IN_EDITORIAL_REVIEW, SUBMISSION_DECLARATIONS, type SubmissionDeclaration } from '../../src/types/mms.ts';
 import { type AuthedRequest, requireRole, requireVerifiedEmail } from '../auth.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, makeId, naira, parse } from '../http.ts';
@@ -13,6 +13,7 @@ import { announceStory, emailStaff, emailUser } from '../services/mailer.ts';
 import { creditCost, getSettings } from '../services/settings.ts';
 import type { ArticleRow } from '../services/wallet.ts';
 import { hostedEmbedUrl } from '../services/articles.ts';
+import { countWords, runQualityCheck } from '../services/qualityCheck.ts';
 import { loadAssetDto, publishMedia } from './media.ts';
 
 const publishers = requireRole('creator', 'publisher', 'admin');
@@ -59,6 +60,12 @@ const articleBody = z.object({
   attachmentAssetId: z.string().max(60).nullable().optional(),
   /** The creator confirms they own, or have permission to publish, every image and video. */
   rightsDeclared: z.boolean().default(false),
+  /** The submission form: a 100 to 200 word summary for the editors, the story format and the author declaration. */
+  summary: z.string().trim().max(2_000).default(''),
+  storyFormat: z.enum(['short', 'series', 'chapter', 'full']).nullable().default(null),
+  isContinuation: z.boolean().default(false),
+  chapterNumber: z.coerce.number().int().min(1, 'Chapter numbers start at 1.').max(999).nullable().default(null),
+  declarations: z.array(z.enum(SUBMISSION_DECLARATIONS.map((d) => d.id) as [SubmissionDeclaration, ...SubmissionDeclaration[]])).max(5).default([]),
   /** draft = save only; submit = send for review (or publish straight away when review is off). */
   action: z.enum(['draft', 'submit']).default('submit'),
 });
@@ -90,6 +97,19 @@ export function createCreatorRouter(ctx: AppContext): Router {
     }
   };
 
+  /** The submission form's own rules, checked when a story goes to the editors. */
+  const checkSubmissionForm = (body: ArticleBody) => {
+    const summaryWords = countWords(body.summary);
+    if (summaryWords < 100 || summaryWords > 200) {
+      throw new HttpError(400, `Your story summary is ${summaryWords} word${summaryWords === 1 ? '' : 's'}. Write between 100 and 200 words.`);
+    }
+    if (!body.storyFormat) throw new HttpError(400, 'Choose the story format: Short Story, Series, Chapter or Full-Length Story.');
+    if ((body.storyFormat === 'chapter' || body.isContinuation) && !body.chapterNumber) throw new HttpError(400, 'Add the chapter number.');
+    if (SUBMISSION_DECLARATIONS.some((d) => !body.declarations.includes(d.id))) {
+      throw new HttpError(400, 'Tick every box in the author declaration before you submit.');
+    }
+  };
+
   const mediaColumns = (body: ArticleBody) => [
     body.contentType,
     body.accessType,
@@ -98,8 +118,23 @@ export function createCreatorRouter(ctx: AppContext): Router {
     JSON.stringify(body.gallery),
     body.video ? JSON.stringify({ ...body.video, thumbnailUrl: body.video.thumbnailUrl || null }) : null,
     body.attachmentAssetId || null,
-    body.rightsDeclared,
+    body.rightsDeclared || body.declarations.includes('ownership'),
+    body.summary,
+    body.storyFormat,
+    body.isContinuation,
+    body.storyFormat === 'chapter' || body.isContinuation ? body.chapterNumber : null,
+    SUBMISSION_DECLARATIONS.every((d) => body.declarations.includes(d.id)),
   ];
+
+  /** Stores the automated quality check for the editors. It never stops a submission. */
+  const checkQuality = async (articleId: string, body: ArticleBody) => {
+    try {
+      const result = await runQualityCheck(ctx.db, { articleId, ...body });
+      await ctx.db.query('UPDATE articles SET quality_check = $1::jsonb WHERE id = $2', [JSON.stringify(result), articleId]);
+    } catch (err) {
+      console.error('Quality check failed', err);
+    }
+  };
 
   router.get('/creator/dashboard', publishers, async (req: AuthedRequest, res) => {
     const creatorId = req.authUser!.id;
@@ -305,6 +340,12 @@ export function createCreatorRouter(ctx: AppContext): Router {
       rightsDeclared: Boolean(a.rights_declared_at),
       priceCredits: a.price_credits,
       takedownReason: a.takedown_reason,
+      summary: a.summary ?? '',
+      storyFormat: a.story_format ?? null,
+      isContinuation: Boolean(a.is_continuation),
+      chapterNumber: a.chapter_number ?? null,
+      declarations: a.declarations_accepted_at ? SUBMISSION_DECLARATIONS.map((d) => d.id) : a.rights_declared_at ? ['ownership'] : [],
+      submittedAt: a.submitted_at ?? null,
     };
     res.json({ article });
   });
@@ -319,7 +360,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
   const afterSubmit = async (user: NonNullable<AuthedRequest['authUser']>, articleId: string, title: string, category: string, status: string, firstPublish: boolean) => {
     if (status === 'pending_review') {
       await emailUser(ctx, user.id, (u) => ({ template: 'story_submitted', name: u.name, title, link: '/studio' }));
-      const queued = (await ctx.db.one<{ n: number }>("SELECT count(*)::int AS n FROM articles WHERE status = 'pending_review'"))?.n ?? 1;
+      const queued = (await ctx.db.one<{ n: number }>("SELECT count(*)::int AS n FROM articles WHERE status IN ('pending_review', 'in_review')"))?.n ?? 1;
       await emailStaff(
         ctx,
         'moderation',
@@ -332,7 +373,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
             ['Writer', user.name],
             ['Category', category],
           ],
-          link: '/admin?tab=review',
+          link: '/editorial',
         },
         { exclude: user.id }
       );
@@ -351,18 +392,22 @@ export function createCreatorRouter(ctx: AppContext): Router {
     const id = makeId('art');
     const slug = `${slugify(body.title) || 'story'}-${crypto.randomBytes(3).toString('hex')}`;
     await checkMedia(user.id, body);
+    if (body.action === 'submit') checkSubmissionForm(body);
     const status = body.action === 'draft' ? 'draft' : await statusForSubmit(user.role);
     await ctx.db.query(
       `INSERT INTO articles (id, slug, title, subtitle, category, author_id, author_name, read_time_minutes,
          preview_content, full_content, cover_image_url, status, submitted_at, published_at,
-         content_type, access_type, tags, source_references, gallery, video, attachment_asset_id, rights_declared_at)
+         content_type, access_type, tags, source_references, gallery, video, attachment_asset_id, rights_declared_at,
+         summary, story_format, is_continuation, chapter_number, declarations_accepted_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
          CASE WHEN $12 = 'draft' THEN NULL ELSE now() END,
          CASE WHEN $12 = 'published' THEN now() ELSE NULL END,
-         $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19, CASE WHEN $20 THEN now() ELSE NULL END)`,
-      [id, slug, body.title, body.subtitle, body.category, user.id, user.name, body.readTimeMinutes, body.previewContent,
+         $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19, CASE WHEN $20 THEN now() ELSE NULL END,
+         $21, $22, $23, $24, CASE WHEN $25 THEN now() ELSE NULL END)`,
+      [id, slug, body.title, body.subtitle, body.category, user.id, user.byline, body.readTimeMinutes, body.previewContent,
         body.fullContent, body.coverImageUrl || null, status, ...mediaColumns(body)]
     );
+    if (body.action === 'submit') await checkQuality(id, body);
     if (status === 'published') await publishMedia(ctx.db, id);
     if (body.action === 'submit') await afterSubmit(user, id, body.title, body.category, status, true);
     res.status(201).json({ articleId: id, slug, status });
@@ -374,17 +419,23 @@ export function createCreatorRouter(ctx: AppContext): Router {
     const body = parse(articleBody, req.body);
     if (existing.status === 'archived') throw new HttpError(409, 'Restore this article before editing it.');
     if (existing.status === 'taken_down') throw new HttpError(409, 'This story was taken down. You can appeal the decision from your studio.');
-    await checkMedia(user.id, body);
+    if (existing.status === 'declined') throw new HttpError(409, 'The editors did not accept this story. You can appeal the decision from your studio.');
+    // Changing a story the editors approved sends it back to them.
+    const action = existing.status === 'approved' ? 'submit' : body.action;
+    await checkMedia(user.id, { ...body, action });
+    // A live story was accepted already; only stories going to the editors need the submission form.
+    const toEditors = action === 'submit' && existing.status !== 'published';
+    if (toEditors) checkSubmissionForm(body);
 
     let status = existing.status;
     if (existing.status !== 'published') {
-      if (body.action === 'submit') {
+      if (action === 'submit') {
         if (!user.emailVerified) {
           throw new HttpError(403, 'Please verify your email address before submitting stories.', { emailUnverified: true });
         }
         status = await statusForSubmit(user.role);
       } else {
-        status = existing.status === 'pending_review' ? 'pending_review' : 'draft';
+        status = IN_EDITORIAL_REVIEW.includes(existing.status) ? existing.status : 'draft';
       }
     }
     // Live articles stay live when edited; readers who paid keep access.
@@ -395,14 +446,17 @@ export function createCreatorRouter(ctx: AppContext): Router {
          submitted_at = CASE WHEN $8 = 'pending_review' AND status <> 'pending_review' THEN now() ELSE submitted_at END,
          published_at = CASE WHEN $8 = 'published' THEN COALESCE(published_at, now()) ELSE published_at END,
          content_type = $10, access_type = $11, tags = $12, source_references = $13, gallery = $14::jsonb, video = $15::jsonb,
-         attachment_asset_id = $16, rights_declared_at = CASE WHEN $17 THEN COALESCE(rights_declared_at, now()) ELSE NULL END
+         attachment_asset_id = $16, rights_declared_at = CASE WHEN $17 THEN COALESCE(rights_declared_at, now()) ELSE NULL END,
+         summary = $18, story_format = $19, is_continuation = $20, chapter_number = $21,
+         declarations_accepted_at = CASE WHEN $22 THEN COALESCE(declarations_accepted_at, now()) ELSE NULL END
        WHERE id = $9`,
       [body.title, body.subtitle, body.category, body.readTimeMinutes, body.previewContent, body.fullContent,
         body.coverImageUrl || null, status, existing.id, ...mediaColumns(body)]
     );
+    if (toEditors) await checkQuality(existing.id, body);
     if (status === 'published') await publishMedia(ctx.db, existing.id);
     // Only a real change of state emails anyone; saving a story already in the queue stays quiet.
-    if (body.action === 'submit' && status !== existing.status) {
+    if (action === 'submit' && status !== existing.status) {
       await afterSubmit(user, existing.id, body.title, body.category, status, !existing.published_at);
     }
     res.json({ articleId: existing.id, slug: existing.slug, status });

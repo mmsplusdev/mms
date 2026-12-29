@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useId, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from 'lucide-react';
 
 /**
@@ -81,7 +81,11 @@ export function PageHeader({ title, eyebrow, actions, children }: { title: strin
   );
 }
 
+/** True inside the signed-in dashboard, which supplies the page's width and side margins itself. */
+export const InDashboard = createContext(false);
+
 export function Page({ children, narrow = false, className = '' }: { children: React.ReactNode; narrow?: boolean; className?: string }) {
+  if (useContext(InDashboard)) return <div className={`${narrow ? 'max-w-[780px]' : ''} py-7 sm:py-10 ${className}`}>{children}</div>;
   return <div className={`${narrow ? 'max-w-[780px]' : 'max-w-page'} mx-auto px-5 sm:px-8 py-10 sm:py-12 ${className}`}>{children}</div>;
 }
 
@@ -167,8 +171,8 @@ export function Badge({ tone = 'neutral', children, dot = false }: { tone?: Badg
 
 export function statusTone(status: string): BadgeTone {
   if (['published', 'paid', 'verified', 'approved', 'rewarded', 'unlocked', 'resolved', 'visible', 'active', 'completed', 'overturned', 'actioned'].includes(status)) return 'green';
-  if (['pending_review', 'pending', 'processing', 'scheduled_thursday', 'open', 'pending_purchase', 'under_review', 'awaiting_payment', 'awaiting_reader'].includes(status)) return 'amber';
-  if (['rejected', 'failed', 'suspended', 'hidden', 'refunded', 'reversed', 'abandoned', 'taken_down', 'upheld'].includes(status)) return 'red';
+  if (['pending_review', 'in_review', 'pending', 'processing', 'scheduled_thursday', 'open', 'pending_purchase', 'under_review', 'awaiting_payment', 'awaiting_reader'].includes(status)) return 'amber';
+  if (['rejected', 'declined', 'failed', 'suspended', 'hidden', 'refunded', 'reversed', 'abandoned', 'taken_down', 'upheld'].includes(status)) return 'red';
   if (['draft', 'archived', 'paused', 'dismissed', 'cancelled', 'unverified'].includes(status)) return 'neutral';
   return 'blue';
 }

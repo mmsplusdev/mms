@@ -13,6 +13,7 @@ import { rateLimit, recordFraudSignals } from '../services/guards.ts';
 import { emailStaff, emailUser } from '../services/mailer.ts';
 import { getSettings } from '../services/settings.ts';
 import { getWalletSummary, refundUnlock, unlockArticle, type ArticleRow } from '../services/wallet.ts';
+import { bylineOf, readSocialLinks } from '../services/profile.ts';
 
 const catalogQuery = z.object({
   q: z.string().trim().max(120).optional(),
@@ -299,8 +300,14 @@ export function createArticlesRouter(ctx: AppContext): Router {
       created_at: string;
       followers: number;
       following: boolean;
+      pen_name: string;
+      headline: string;
+      location: string;
+      website_url: string | null;
+      social_links: unknown;
+      expertise: string[] | null;
     }>(
-      `SELECT id, name, bio, role, avatar_url, created_at,
+      `SELECT id, name, bio, role, avatar_url, created_at, pen_name, headline, location, website_url, social_links, expertise,
          (SELECT count(*)::int FROM follows WHERE creator_id = users.id) AS followers,
          EXISTS (SELECT 1 FROM follows WHERE creator_id = users.id AND follower_id = $2) AS following
        FROM users WHERE id = $1 AND role IN ('creator', 'publisher', 'admin') AND status = 'active'`,
@@ -315,7 +322,7 @@ export function createArticlesRouter(ctx: AppContext): Router {
     });
     const profile: AuthorProfile = {
       id: author.id,
-      name: author.name,
+      name: bylineOf(author),
       bio: author.bio,
       role: author.role,
       avatarUrl: author.avatar_url,
@@ -323,6 +330,11 @@ export function createArticlesRouter(ctx: AppContext): Router {
       articleCount: total,
       followers: author.followers,
       following: author.following,
+      headline: author.headline,
+      location: author.location,
+      websiteUrl: author.website_url,
+      socialLinks: readSocialLinks(author.social_links),
+      expertise: author.expertise ?? [],
     };
     res.json({ author: profile, articles });
   });

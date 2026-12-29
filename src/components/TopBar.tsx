@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import { Bell, Bookmark, Coins, Gift, History, Info, LifeBuoy, LogOut, Megaphone, Menu, Moon, Newspaper, PenTool, Plus, Search, Shield, Sun, UserCog, Wallet, X } from 'lucide-react';
+import { Bell, Bookmark, Coins, Gift, History, Info, LifeBuoy, LogOut, Megaphone, Menu, Moon, Newspaper, PenTool, Plus, Search, Shield, Sun, UserCog, UserRound, Wallet, X } from 'lucide-react';
 import { BrandLockup } from './brand/Logo.tsx';
 import { SearchDialog } from './SearchDialog.tsx';
 import { Avatar, Button } from './ui.tsx';
@@ -64,6 +64,7 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
     { to: '/history', label: 'History and following', icon: History },
     { to: '/ads', label: isPublisherRole(user?.role) ? 'Promote and advertise' : 'Advertise', icon: Megaphone },
     { to: '/support', label: 'Help and support', icon: LifeBuoy },
+    ...(user?.permissions?.includes('moderation') ? [{ to: '/editorial', label: 'Editorial desk', icon: Newspaper }] : []),
   ];
 
   const role = user ? getAccountRoleDisplay(user.role) : null;
@@ -210,7 +211,8 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                       {extra.map((x) => (
                         <MenuItem key={x.to} icon={x.icon} label={x.label} onClick={() => { setMenuOpen(false); navigate(x.to); }} />
                       ))}
-                      <MenuItem icon={UserCog} label="Account settings" onClick={() => navigate('/account')} />
+                      <MenuItem icon={UserRound} label="My profile" onClick={() => { setMenuOpen(false); navigate('/account/profile'); }} />
+                      <MenuItem icon={UserCog} label="Account settings" onClick={() => { setMenuOpen(false); navigate('/account'); }} />
                       <MenuItem icon={Coins} label="Buy reading credits" onClick={() => { setMenuOpen(false); openBuyCredits(); }} />
                       <MenuItem icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light mode' : 'Dark mode'} onClick={() => { onToggleTheme(); setMenuOpen(false); }} />
                     </div>
@@ -272,6 +274,7 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                     {extra.map((x) => (
                       <MobileItem key={x.to} icon={x.icon} label={x.label} onClick={() => navigate(x.to)} />
                     ))}
+                    <MobileItem icon={UserRound} label="My profile" onClick={() => navigate('/account/profile')} />
                     <MobileItem icon={UserCog} label="Account settings" onClick={() => navigate('/account')} />
                     <MobileItem icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light mode' : 'Dark mode'} onClick={onToggleTheme} />
                     <MobileItem icon={LogOut} label="Sign out" onClick={async () => { await signOut(); navigate('/'); }} />

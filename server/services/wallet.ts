@@ -1,5 +1,5 @@
 import { calculateRevenueSplit, planCreditConsumption } from '../../src/lib/walletEngine.ts';
-import type { ArticleCategory, WalletSummary } from '../../src/types/mms.ts';
+import type { ArticleCategory, ArticleStatus, QualityCheck, StoryFormat, WalletSummary } from '../../src/types/mms.ts';
 import type { Db, Queryable } from '../db/index.ts';
 import { isUniqueViolation } from '../db/index.ts';
 import { HttpError, makeId, makeRef, naira } from '../http.ts';
@@ -284,7 +284,7 @@ export interface ArticleRow {
   preview_content: string;
   full_content: string;
   cover_image_url: string | null;
-  status: 'draft' | 'pending_review' | 'published' | 'rejected' | 'archived' | 'taken_down';
+  status: ArticleStatus;
   review_note: string | null;
   published_at: string | null;
   is_featured: boolean;
@@ -300,6 +300,13 @@ export interface ArticleRow {
   attachment_asset_id: string | null;
   rights_declared_at: string | null;
   takedown_reason: string | null;
+  submitted_at?: string | null;
+  summary?: string;
+  story_format?: StoryFormat | null;
+  is_continuation?: boolean;
+  chapter_number?: number | null;
+  declarations_accepted_at?: string | null;
+  quality_check?: QualityCheck | null;
 }
 
 export type UnlockOutcome =

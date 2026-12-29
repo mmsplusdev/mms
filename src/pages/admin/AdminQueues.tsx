@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { Alert, Badge, Button, EmptyState, errorMessage, Select, Spinner, statusTone, Table } from '../../components/ui.tsx';
+import { Alert, Badge, Button, buttonClass, EmptyState, errorMessage, Select, Spinner, statusTone, Table } from '../../components/ui.tsx';
 import { api } from '../../lib/api.ts';
 import { useSession } from '../../lib/session.tsx';
 import { ARTICLE_STATUS_LABEL, dateTime, naira, timeAgo, WITHDRAWAL_STATUS_LABEL } from '../../lib/format.ts';
@@ -31,7 +31,7 @@ export function useList<T>(load: (filter: string) => Promise<T[]>, initial: stri
 }
 
 export function ReviewTab({ onChange }: { onChange: () => void }) {
-  const list = useList<AdminArticleRow>((s) => api.admin.articles(s).then((r) => r.articles), 'pending_review');
+  const list = useList<AdminArticleRow>((s) => api.admin.articles(s).then((r) => r.articles), 'queue');
   const { run, busyId, feedback } = useAdminAction(async () => {
     await list.reload();
     onChange();
@@ -44,11 +44,23 @@ export function ReviewTab({ onChange }: { onChange: () => void }) {
     <div>
       {feedback}
       {list.error && <Alert tone="error" className="mb-3">{list.error}</Alert>}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
+        <p className="text-[13.5px] text-ink-2">
+          <strong className="text-ink">Reviewing submissions?</strong> The editorial desk shows each story’s full submission form, the quality check and every decision in one place.
+        </p>
+        <Link to="/editorial" className={buttonClass('primary', 'sm')}>
+          Open the editorial desk
+        </Link>
+      </div>
       <div className="flex items-center gap-2 mb-3">
         <Select value={list.filter} onChange={(e) => list.setFilter(e.target.value)} className="max-w-xs">
-          <option value="pending_review">Waiting for review</option>
+          <option value="queue">With the editors</option>
+          <option value="pending_review">Submitted</option>
+          <option value="in_review">Under review</option>
+          <option value="approved">Approved, not yet published</option>
+          <option value="rejected">Revision required</option>
+          <option value="declined">Rejected</option>
           <option value="published">Published</option>
-          <option value="rejected">Sent back</option>
           <option value="taken_down">Taken down</option>
           <option value="archived">Archived</option>
           <option value="all">All (except drafts)</option>
@@ -57,7 +69,7 @@ export function ReviewTab({ onChange }: { onChange: () => void }) {
       {!list.rows ? (
         <Spinner />
       ) : list.rows.length === 0 ? (
-        <EmptyState title={list.filter === 'pending_review' ? 'Nothing waiting for review' : 'No stories here'} />
+        <EmptyState title={list.filter === 'queue' || list.filter === 'pending_review' ? 'Nothing waiting for review' : 'No stories here'} />
       ) : (
         <Table>
           <thead>
@@ -78,7 +90,7 @@ export function ReviewTab({ onChange }: { onChange: () => void }) {
                     {a.authorName} · {a.category} · {a.contentType} ·{' '}
                     {a.accessType === 'free' ? 'free' : `${a.priceCredits ?? settings?.categoryCredits[a.category] ?? '?'} credits${a.priceCredits ? ' (set by admin)' : ''}`}
                   </div>
-                  {!a.rightsDeclared && a.status === 'pending_review' && <div className="text-xs mt-1 text-negative">The author has not confirmed they hold the rights.</div>}
+                  {!a.rightsDeclared && (a.status === 'pending_review' || a.status === 'in_review') && <div className="text-xs mt-1 text-negative">The author has not confirmed they hold the rights.</div>}
                   {a.openReports > 0 && <div className="text-xs mt-1 text-negative">{a.openReports} open report{a.openReports === 1 ? '' : 's'}</div>}
                   {a.reviewNote && <div className="text-xs mt-1 text-caution">Note: {a.reviewNote}</div>}
                   {a.takedownReason && <div className="text-xs mt-1 text-negative">Taken down: {a.takedownReason}</div>}
@@ -91,18 +103,18 @@ export function ReviewTab({ onChange }: { onChange: () => void }) {
                 <td className="text-xs whitespace-nowrap">{a.submittedAt ? timeAgo(a.submittedAt) : '—'}</td>
                 <td>
                   <div className="flex flex-wrap justify-end gap-1.5">
-                    {(a.status === 'pending_review' || a.status === 'rejected') && (
+                    {['pending_review', 'in_review', 'approved', 'rejected'].includes(a.status) && (
                       <Button size="sm" loading={busyId === a.id} onClick={() => run(a.id, () => api.admin.approveArticle(a.id), `Published “${a.title}”.`)}>
-                        Approve
+                        {a.status === 'approved' ? 'Publish' : 'Approve'}
                       </Button>
                     )}
-                    {a.status === 'pending_review' && (
+                    {['pending_review', 'in_review', 'approved'].includes(a.status) && (
                       <Button
                         size="sm"
                         variant="secondary"
                         onClick={() =>
                           setNote({
-                            title: 'Send back to the author',
+                            title: 'Revision required',
                             label: 'What should the author change?',
                             confirmLabel: 'Send back',
                             minLength: 5,
@@ -110,7 +122,7 @@ export function ReviewTab({ onChange }: { onChange: () => void }) {
                           })
                         }
                       >
-                        Request changes
+                        Request revision
                       </Button>
                     )}
                     {a.status === 'published' && (
