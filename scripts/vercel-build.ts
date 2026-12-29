@@ -96,7 +96,8 @@ async function main() {
         launcherType: 'Nodejs',
         shouldAddHelpers: false,
         supportsResponseStreaming: true,
-        maxDuration: 60,
+        // AI reviews by thinking models can take minutes on a long story (300s is the plan limit).
+        maxDuration: 300,
         regions: [region],
       },
       null,

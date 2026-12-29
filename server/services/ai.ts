@@ -179,7 +179,8 @@ class ProviderError extends Error {
   }
 }
 
-const TIMEOUT_MS = 90_000;
+/** Thinking models can take a while on a long story; one retry still fits a 300s function. */
+const TIMEOUT_MS = 120_000;
 
 async function send(ctx: AppContext, url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
   let res: Response;
@@ -233,22 +234,44 @@ function messageText(content: unknown): string {
 }
 
 /**
+ * Models that think before they answer. Their hidden reasoning comes out of the same token
+ * budget as the reply (Meta: "max_tokens caps reasoning tokens plus visible output tokens
+ * combined"), and Muse Spark reasons at "high" unless told otherwise.
+ */
+function thinks(p: AiProviderRow): boolean {
+  const model = p.model.split('/').pop() ?? '';
+  return p.preset === 'meta' || /^(muse-|o\d|gpt-5)/i.test(model);
+}
+
+/** Room for a thinking model's reasoning, on top of what the reply itself needs. */
+export const REASONING_ALLOWANCE = 12_000;
+const MAX_BUDGET = 32_000;
+const CUT_OFF = 'The AI ran out of room before it finished its answer. Try again in a moment.';
+
+/**
  * Chat Completions. Asks for JSON that matches the schema; providers that do not support
  * JSON schema output get JSON mode, then plain instructions, so any compatible provider works.
+ * A thinking model is asked to reason lightly and given room to; if its answer is still cut
+ * off, it gets one more try with more room and the lightest reasoning.
  */
 async function callOpenAi(ctx: AppContext, p: AiProviderRow, key: string, r: AiRequest): Promise<CallResult> {
   const system = `${r.system}\n\nReply with a single JSON object and nothing else. It must match this JSON schema:\n${JSON.stringify(r.schema)}`;
   let format: 'schema' | 'json' | 'none' = 'schema';
   let tokenParam: 'max_completion_tokens' | 'max_tokens' = 'max_completion_tokens';
-  for (let attempt = 0; attempt < 4; attempt++) {
+  const reasoning = thinks(p);
+  let effort: 'low' | 'minimal' | null = reasoning ? 'low' : null;
+  let budget = reasoning ? r.maxTokens + REASONING_ALLOWANCE : r.maxTokens;
+  let grown = false;
+  for (let attempt = 0; attempt < 6; attempt++) {
     const body: Record<string, unknown> = {
       model: p.model,
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: r.prompt },
       ],
-      [tokenParam]: r.maxTokens,
+      [tokenParam]: budget,
     };
+    if (effort) body.reasoning_effort = effort;
     if (format === 'schema') body.response_format = { type: 'json_schema', json_schema: { name: r.schemaName, schema: r.schema, strict: false } };
     if (format === 'json') body.response_format = { type: 'json_object' };
     try {
@@ -259,12 +282,32 @@ async function callOpenAi(ctx: AppContext, p: AiProviderRow, key: string, r: AiR
       const choice = json.choices?.[0];
       if (choice?.message?.refusal) throw new ProviderError(`The model declined: ${choice.message.refusal}`, 200, '');
       const text = messageText(choice?.message?.content);
-      if (!text) throw new ProviderError(choice?.finish_reason === 'length' ? 'The AI reply was cut off. Try a shorter story.' : 'The AI service sent an empty reply.', 200, '');
-      return { data: parseModelJson(text), inputTokens: json.usage?.prompt_tokens ?? null, outputTokens: json.usage?.completion_tokens ?? null };
+      if (choice?.finish_reason === 'length' && !grown && budget < MAX_BUDGET) {
+        // Cut off, most likely by reasoning: try once more with more room and less thinking.
+        grown = true;
+        budget = Math.min(MAX_BUDGET, budget * 2);
+        if (effort) effort = 'minimal';
+        continue;
+      }
+      if (!text) throw new ProviderError(choice?.finish_reason === 'length' ? CUT_OFF : 'The AI service sent an empty reply.', 200, '');
+      let data: unknown;
+      try {
+        data = parseModelJson(text);
+      } catch (err) {
+        if (choice?.finish_reason === 'length') throw new ProviderError(CUT_OFF, 200, '');
+        throw err;
+      }
+      return { data, inputTokens: json.usage?.prompt_tokens ?? null, outputTokens: json.usage?.completion_tokens ?? null };
     } catch (err) {
       if (!(err instanceof ProviderError) || (err.status !== 400 && err.status !== 422)) throw err;
       const said = `${err.message} ${err.body}`.toLowerCase();
-      if (tokenParam === 'max_completion_tokens' && said.includes('max_completion_tokens')) tokenParam = 'max_tokens';
+      const aboutTokens = said.includes('max_completion_tokens') || said.includes('max_tokens');
+      if (aboutTokens && budget > r.maxTokens && /maximum|exceed|too (large|many|high)|less than|at most|up to|limit/.test(said)) {
+        // More room than this model allows: use the limit it names, or halve.
+        const named = (said.match(/\d{3,6}/g) ?? []).map(Number).filter((n) => n >= r.maxTokens && n < budget);
+        budget = named.length ? Math.max(...named) : Math.max(r.maxTokens, Math.floor(budget / 2));
+      } else if (tokenParam === 'max_completion_tokens' && said.includes('max_completion_tokens')) tokenParam = 'max_tokens';
+      else if (effort && said.includes('reasoning')) effort = /unrecognized|unknown|not supported|unsupported|not allowed|extra/.test(said) ? null : effort === 'low' ? 'minimal' : null;
       else if (format === 'schema' && /response_format|json_schema|schema/.test(said)) format = 'json';
       else if (format === 'json' && /response_format|json_object|json mode/.test(said)) format = 'none';
       else throw err;
@@ -290,7 +333,7 @@ async function callAnthropic(ctx: AppContext, p: AiProviderRow, key: string, r: 
   )) as { content?: Array<{ type: string; input?: unknown; text?: string }>; usage?: { input_tokens?: number; output_tokens?: number }; stop_reason?: string };
   const tool = json.content?.find((c) => c.type === 'tool_use');
   const data = tool?.input ?? (json.content?.find((c) => c.type === 'text')?.text ? parseModelJson(json.content!.find((c) => c.type === 'text')!.text!) : null);
-  if (!data) throw new ProviderError(json.stop_reason === 'max_tokens' ? 'The AI reply was cut off. Try a shorter story.' : 'The AI service sent an empty reply.', 200, '');
+  if (!data) throw new ProviderError(json.stop_reason === 'max_tokens' ? CUT_OFF : 'The AI service sent an empty reply.', 200, '');
   return { data, inputTokens: json.usage?.input_tokens ?? null, outputTokens: json.usage?.output_tokens ?? null };
 }
 

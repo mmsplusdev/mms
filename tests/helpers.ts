@@ -120,6 +120,8 @@ export const FAKE_AI_REPLIES: Record<string, unknown> = {
 export function createFakeAi() {
   const calls: Array<{ url: string; auth: string | null; body: any }> = [];
   let status = 200;
+  /** Replies to use, in order, for the next chat calls before the normal ones resume. */
+  const scripted: Array<{ status?: number; json: unknown }> = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const headers = new Headers(init?.headers);
@@ -127,6 +129,8 @@ export function createFakeAi() {
     calls.push({ url, auth: headers.get('authorization') ?? headers.get('x-api-key'), body });
     if (status !== 200) return new Response(JSON.stringify({ error: { message: 'Invalid API key' } }), { status });
     if (url.endsWith('/models')) return Response.json({ data: [{ id: 'muse-spark-1.3' }, { id: 'muse-ember-1.1' }] });
+    const next = scripted.shift();
+    if (next) return Response.json(next.json, { status: next.status ?? 200 });
     const name: string = body?.response_format?.json_schema?.name ?? 'connection_test';
     return Response.json({
       choices: [{ message: { content: JSON.stringify(FAKE_AI_REPLIES[name] ?? {}) }, finish_reason: 'stop' }],
@@ -138,6 +142,10 @@ export function createFakeAi() {
     calls,
     /** Makes every call fail with this HTTP status; 200 restores normal replies. */
     failWith: (s: number) => (status = s),
+    /** Queues replies for the next chat calls, e.g. a cut-off answer or a 400. */
+    script: (...replies: Array<{ status?: number; json: unknown }>) => void scripted.push(...replies),
+    /** A reply that stopped at the token limit before any visible text. */
+    cutOff: { json: { choices: [{ message: { content: '' }, finish_reason: 'length' }], usage: { prompt_tokens: 900, completion_tokens: 16000 } } },
   };
 }
 

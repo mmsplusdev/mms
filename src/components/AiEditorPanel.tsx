@@ -96,6 +96,7 @@ export function AiEditorPanel({
           <Button size="sm" variant="gold" className="mt-3 w-full" onClick={run} loading={busy} disabled={words < 60}>
             {busy ? 'Reading your story…' : 'Review my draft'}
           </Button>
+          {busy && <p className="mt-2 text-center text-xs text-ink-3">This can take a minute for a long story.</p>}
         </>
       ) : (
         <div className="mt-3 space-y-4 text-[13.5px]">
@@ -217,7 +218,7 @@ export function AiEditorPanel({
 
           {error && <Alert tone="warning">{error}</Alert>}
           <div className="flex items-center justify-between gap-2 pt-1 border-t border-line">
-            <span className="text-[11px] text-ink-4">AI suggestions can be wrong. Check facts yourself.</span>
+            <span className="text-[11px] text-ink-4">{busy ? 'Reading your story again. This can take a minute.' : 'AI suggestions can be wrong. Check facts yourself.'}</span>
             <Button size="sm" variant="secondary" onClick={run} loading={busy} disabled={review.remainingToday <= 0}>
               Review again
             </Button>

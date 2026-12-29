@@ -59,7 +59,9 @@ describe('AI providers', () => {
     assert.equal(call.url, 'https://api.meta.ai/v1/chat/completions');
     assert.equal(call.auth, `Bearer ${KEY}`);
     assert.equal(call.body.model, 'muse-spark-1.3');
-    assert.ok('max_completion_tokens' in call.body && !('stop' in call.body));
+    assert.ok(!('stop' in call.body));
+    assert.equal(call.body.reasoning_effort, 'low', 'Muse Spark reasons at high unless asked for less');
+    assert.equal(call.body.max_completion_tokens, 200 + 12_000, 'room for the hidden reasoning as well as the reply');
 
     assert.deepEqual((await admin.get('/api/admin/ai/providers/aip-meta/models')).json.models, ['muse-spark-1.3', 'muse-ember-1.1']);
   });
@@ -146,6 +148,39 @@ describe('the AI Editor is for Premium writers', () => {
     const plainRow = (await admin.get('/api/admin/articles?status=pending_review')).json.articles.find((a: { id: string }) => a.id === plain.json.articleId);
     assert.equal(plainRow.aiAssessment, null);
     assert.equal((await admin.post(`/api/admin/articles/${plain.json.articleId}/ai-assessment`)).status, 403);
+  });
+
+  test('a reply cut off by reasoning is tried once more with more room and lighter reasoning', async () => {
+    const chidi = await as('creator@mmsplus.ng');
+    const before = srv.ai.calls.length;
+    srv.ai.script(srv.ai.cutOff);
+    const res = await chidi.post('/api/creator/ai/review', draft);
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.json.review.score, 72);
+    const [first, second] = srv.ai.calls.slice(before);
+    assert.deepEqual([first.body.reasoning_effort, first.body.max_completion_tokens], ['low', 16_000]);
+    assert.deepEqual([second.body.reasoning_effort, second.body.max_completion_tokens], ['minimal', 32_000]);
+
+    // Cut off twice: a plain message, not a hint to shorten the story.
+    srv.ai.script(srv.ai.cutOff, srv.ai.cutOff);
+    const failed = await chidi.post('/api/creator/ai/review', draft);
+    assert.equal(failed.status, 502);
+    assert.match(failed.json.error, /ran out of room before it finished/);
+  });
+
+  test('a provider that rejects the reasoning setting or the token budget is asked again without it', async () => {
+    const chidi = await as('creator@mmsplus.ng');
+    let before = srv.ai.calls.length;
+    srv.ai.script({ status: 400, json: { error: { message: 'Unrecognized request argument supplied: reasoning_effort' } } });
+    assert.equal((await chidi.post('/api/creator/ai/review', draft)).status, 200);
+    assert.ok(!('reasoning_effort' in srv.ai.calls.at(-1)!.body));
+    assert.equal(srv.ai.calls.length - before, 2);
+
+    before = srv.ai.calls.length;
+    srv.ai.script({ status: 400, json: { error: { message: 'max_completion_tokens must be less than or equal to 8192' } } });
+    assert.equal((await chidi.post('/api/creator/ai/review', draft)).status, 200);
+    assert.equal(srv.ai.calls.at(-1)!.body.max_completion_tokens, 8192);
+    assert.equal(srv.ai.calls.length - before, 2);
   });
 
   test('a refused key gives the writer a plain message, and the call is logged as failed', async () => {
