@@ -219,7 +219,7 @@ export function AuthModal() {
                 </label>
                 <label className="flex items-start gap-2.5 text-[13px] leading-snug text-ink-3 cursor-pointer">
                   <input type="checkbox" checked={productNews} onChange={(e) => setProductNews(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--brass)] shrink-0" />
-                  <span>Email me occasional MMS PLUS news (optional, change any time).</span>
+                  <span>Email me MMS PLUS news (optional, change any time).</span>
                 </label>
               </div>
             )}
