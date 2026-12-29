@@ -50,6 +50,7 @@ export interface UserRow {
   social_links?: ProfileLinks | null;
   expertise?: string[] | null;
   profile_completed_at?: string | null;
+  premium_until?: string | null;
 }
 
 
@@ -77,6 +78,10 @@ export function toUserDto(u: UserRow, staffRoles: StaffRole[] = []): UserProfile
     socialLinks: readSocialLinks(u.social_links),
     expertise: u.expertise ?? [],
     profileCompleted: Boolean(u.profile_completed_at),
+    premium: {
+      active: Boolean(u.premium_until && new Date(u.premium_until).getTime() > Date.now()),
+      until: u.premium_until ? new Date(u.premium_until).toISOString() : null,
+    },
   };
 }
 

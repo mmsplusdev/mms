@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, Mail, Phone, ShieldCheck, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, Mail, Phone, ShieldCheck, Sparkles, XCircle } from 'lucide-react';
+import { VerifiedBadge } from '../../components/VerifiedBadge.tsx';
 import { CategoryLabel } from '../../components/ArticleCard.tsx';
-import { Badge, Button, buttonClass, Card, EmptyState, Page, Spinner, statusTone } from '../../components/ui.tsx';
+import { Alert, Badge, Button, buttonClass, Card, EmptyState, errorMessage, Page, Spinner, statusTone } from '../../components/ui.tsx';
 import { api } from '../../lib/api.ts';
 import { getCategoryTheme } from '../../lib/categoryTheme.ts';
 import { ARTICLE_STATUS_LABEL, dateTime, timeAgo } from '../../lib/format.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useDocumentTitle } from '../../lib/useDocumentTitle.ts';
-import { CONTENT_TYPES, STORY_FORMATS, SUBMISSION_DECLARATIONS, type AdminArticleRow, type ArticleStatus, type QualityCheck } from '../../types/mms.ts';
+import { CONTENT_TYPES, STORY_FORMATS, SUBMISSION_DECLARATIONS, type AdminArticleRow, type AiAssessment, type ArticleStatus, type QualityCheck } from '../../types/mms.ts';
 import { NoteDialog, useAdminAction, type NoteRequest } from './shared.tsx';
 
 /** The editorial process, in the order a story moves through it. */
@@ -108,7 +109,8 @@ export function EditorialPage() {
                     <CategoryLabel category={a.category} />
                     <div className="mt-1 font-serif text-[16.5px] leading-snug text-ink line-clamp-2">{a.title}</div>
                     <div className="mt-1 text-xs text-ink-3">
-                      {a.authorName} · {a.submittedAt ? timeAgo(a.submittedAt) : 'not submitted'}
+                      {a.authorName}
+                      {a.authorPremium && <VerifiedBadge size="xs" className="ml-1" />} · {a.submittedAt ? timeAgo(a.submittedAt) : 'not submitted'}
                     </div>
                     {a.qualityCheck && (
                       <div className={`mt-1.5 text-xs font-medium ${issues ? 'text-caution' : 'text-positive'}`}>
@@ -247,6 +249,7 @@ function SubmissionView({
       </Card>
 
       <QualityPanel q={a.qualityCheck} />
+      {a.authorPremium && <AiAssessmentPanel key={a.id} articleId={a.id} initial={a.aiAssessment} />}
 
       <Card className="p-5 sm:p-6">
         <SectionHead n={1} title="Author details" />
@@ -316,6 +319,109 @@ function SubmissionView({
         </ul>
       </Card>
     </div>
+  );
+}
+
+const RECOMMENDATION: Record<AiAssessment['recommendation'], { label: string; tone: 'green' | 'amber' | 'red' }> = {
+  approve: { label: 'Suggests approving', tone: 'green' },
+  revise: { label: 'Suggests a revision', tone: 'amber' },
+  decline: { label: 'Suggests declining', tone: 'red' },
+};
+
+/**
+ * For Premium writers: the AI's first assessment of the submission, run in the background when it
+ * arrives. It is advice for the editor, who makes the decision; it is never shown to the writer.
+ */
+function AiAssessmentPanel({ articleId, initial }: { articleId: string; initial: AiAssessment | null }) {
+  const [a, setA] = useState<AiAssessment | null>(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const rerun = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setA((await api.admin.runAiAssessment(articleId)).assessment);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-sans text-[13px] font-semibold uppercase tracking-[0.06em] text-ink inline-flex items-center gap-1.5">
+          <Sparkles className="w-4 h-4 text-brass-ink" /> AI assessment <VerifiedBadge size="xs" className="ml-0.5" />
+        </h3>
+        <div className="flex items-center gap-2">
+          {a?.ranAt && (
+            <span className="text-xs text-ink-3">
+              {a.provider} · {timeAgo(a.ranAt)}
+            </span>
+          )}
+          <Button size="sm" variant="ghost" onClick={rerun} loading={busy}>
+            {a ? 'Run again' : 'Run now'}
+          </Button>
+        </div>
+      </div>
+      {error && <Alert tone="error" className="mt-3">{error}</Alert>}
+      {!a ? (
+        <p className="mt-2 text-[13.5px] text-ink-3">The writer is a Premium member. Their assessment runs in the background when the story is submitted; refresh in a minute, or run it now.</p>
+      ) : a.status === 'failed' ? (
+        <p className="mt-2 text-[13.5px] text-negative">The assessment did not finish: {a.error ?? 'the AI provider did not answer'}. Run it again, or review as usual.</p>
+      ) : (
+        <div className="mt-3 space-y-3 text-[13.5px]">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono text-[26px] font-semibold text-ink leading-none">{a.score}</span>
+            <Badge tone={RECOMMENDATION[a.recommendation].tone}>{RECOMMENDATION[a.recommendation].label}</Badge>
+          </div>
+          <p className="text-ink-2 leading-relaxed">{a.summary}</p>
+          <div className="grid sm:grid-cols-2 gap-4">
+            {a.strengths.length > 0 && (
+              <div>
+                <div className="text-xs font-semibold text-ink-3 uppercase tracking-wide">Strengths</div>
+                <ul className="mt-1 list-disc pl-5 space-y-0.5 text-ink-2">
+                  {a.strengths.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {a.concerns.length > 0 && (
+              <div>
+                <div className="text-xs font-semibold text-ink-3 uppercase tracking-wide">Concerns</div>
+                <ul className="mt-1 list-disc pl-5 space-y-0.5 text-ink-2">
+                  {a.concerns.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+          {a.policyFlags.length > 0 && (
+            <div className="rounded-md bg-negative-soft px-3 py-2">
+              <div className="text-xs font-semibold text-negative uppercase tracking-wide">Policy flags</div>
+              <ul className="mt-1 list-disc pl-5 space-y-0.5 text-ink-2">
+                {a.policyFlags.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {a.factChecks.length > 0 && (
+            <div>
+              <div className="text-xs font-semibold text-ink-3 uppercase tracking-wide">Claims to verify</div>
+              <ul className="mt-1 list-disc pl-5 space-y-0.5 text-ink-2">
+                {a.factChecks.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="text-[11.5px] text-ink-4">AI advice can be wrong. The decision is yours.</p>
+        </div>
+      )}
+    </Card>
   );
 }
 

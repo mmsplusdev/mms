@@ -4,7 +4,7 @@ import type { EmailTemplate, EmailTemplateId } from './templates.ts';
 export interface CatalogEntry {
   id: EmailTemplateId;
   label: string;
-  audience: 'Everyone' | 'Readers' | 'Writers' | 'Advertisers' | 'Staff';
+  audience: 'Everyone' | 'Readers' | 'Writers' | 'Advertisers' | 'Premium members' | 'Staff';
   when: string;
   sample: EmailTemplate;
 }
@@ -87,6 +87,10 @@ export const EMAIL_CATALOG: CatalogEntry[] = [
   { id: 'advertiser_verification', label: 'Advertiser verification', audience: 'Advertisers', when: 'When the ad team verifies or rejects an advertiser.', sample: { template: 'advertiser_verification', name: 'Atlantic Maritime Group', accountName: 'Atlantic Maritime Group', approved: true } },
   { id: 'campaign_submitted', label: 'Campaign submitted', audience: 'Advertisers', when: 'When a campaign is submitted for review.', sample: { template: 'campaign_submitted', name: 'Atlantic Maritime Group', campaign: 'Q1 bonded warehouse launch', link: '/ads' } },
   { id: 'campaign_decision', label: 'Campaign approved or rejected', audience: 'Advertisers', when: 'When the ad team reviews a campaign.', sample: { template: 'campaign_decision', name: 'Atlantic Maritime Group', campaign: 'Q1 bonded warehouse launch', approved: true, link: '/ads' } },
+  { id: 'ad_refund_request', label: 'Ad refund request', audience: 'Advertisers', when: 'When an advertiser asks for unused balance back, and if finance declines it.', sample: { template: 'ad_refund_request', name: 'Tolu Bakare', accountName: 'Atlantic Maritime Group', amount: '₦45,000', reference: 'MMS-ARF-7Q2K', status: 'received' } },
+  { id: 'ad_low_balance', label: 'Low ad balance', audience: 'Advertisers', when: 'When an ad balance drops below the alert amount the advertiser set (optional).', sample: { template: 'ad_low_balance', name: 'Tolu Bakare', accountName: 'Atlantic Maritime Group', balance: '₦3,200', threshold: '₦5,000', live: 2 } },
+  { id: 'premium_receipt', label: 'Premium receipt', audience: 'Premium members', when: 'When a Premium payment is confirmed, or staff add complimentary months.', sample: { template: 'premium_receipt', name: 'Chidi Okafor', months: 6, amount: '₦12,000', reference: 'MMS-PRM-4H8D', until: '29 June 2027', date: '29 December 2026' } },
+  { id: 'premium_reminder', label: 'Premium ending', audience: 'Premium members', when: 'Five days before Premium ends, and when it has ended.', sample: { template: 'premium_reminder', name: 'Chidi Okafor', kind: 'expiring', until: '3 January 2027' } },
   { id: 'campaign_budget', label: 'Campaign budget and end', audience: 'Advertisers', when: 'When the budget is nearly used, used up, or the campaign ends (optional).', sample: { template: 'campaign_budget', name: 'Atlantic Maritime Group', campaign: 'Q1 bonded warehouse launch', kind: 'ended', spent: '₦150,000', budget: '₦150,000', impressions: 61240, clicks: 1388, link: '/ads' } },
   {
     id: 'staff_alert',

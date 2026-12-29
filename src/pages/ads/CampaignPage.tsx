@@ -21,7 +21,14 @@ const INVALID_LABEL: Record<string, string> = {
   not_active: 'Campaign not running',
   bad_token: 'Invalid or altered slot',
   no_impression: 'Click without a valid view',
+  too_fast: 'Not on screen for a full second',
+  automation: 'Automated browser',
+  repeat_view: 'Same reader again within 10 minutes',
+  repeat_click: 'Same reader clicked again today',
+  excessive: 'Unusually many views from one reader',
 };
+
+const DEVICE_LABEL: Record<string, string> = { mobile: 'Phones and tablets', desktop: 'Computers', unknown: 'Not recorded' };
 
 export function CampaignPage() {
   const { settings } = useSession();
@@ -69,7 +76,7 @@ export function CampaignPage() {
   const points = report.daily.map((d) => ({
     label: new Date(d.date).toLocaleDateString('en-NG', { weekday: 'short', day: 'numeric', month: 'short' }),
     value: d.impressions,
-    detail: `${d.clicks} clicks · ${naira(d.spendNaira)}`,
+    detail: `${d.reach.toLocaleString('en-NG')} readers · ${d.clicks} clicks · ${naira(d.spendNaira)}`,
   }));
 
   return (
@@ -151,8 +158,9 @@ export function CampaignPage() {
         )}
       </div>
 
-      <div className="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="mt-8 grid grid-cols-2 lg:grid-cols-5 gap-4">
         <Stat label="Valid impressions" value={c.metrics.impressions.toLocaleString('en-NG')} hint={`≈ ${c.metrics.estimatedImpressions.toLocaleString('en-NG')} expected for the budget`} />
+        <Stat label="Unique reach" value={c.metrics.reach.toLocaleString('en-NG')} hint={c.metrics.frequency ? `Seen ${c.metrics.frequency.toFixed(1)} times each on average` : 'Different readers'} />
         <Stat label="Clicks" value={c.metrics.clicks.toLocaleString('en-NG')} hint={`${c.metrics.ctr.toFixed(2)}% click rate`} />
         <Stat label="Cost per click" value={c.metrics.costPerClickNaira === null ? '—' : naira(c.metrics.costPerClickNaira)} hint={`${naira(c.cpmNaira)} per 1,000 impressions`} />
         <Stat label="Spent" value={naira(c.spentNaira)} hint={`${naira(c.remainingNaira)} left`} accent />
@@ -195,9 +203,35 @@ export function CampaignPage() {
               </tbody>
             </Table>
           </Card>
+          {report.devices.length > 0 && (
+            <Card className="p-2">
+              <h2 className="px-3 pt-3 font-sans text-[15px] font-semibold text-ink">By device</h2>
+              <Table>
+                <thead>
+                  <tr>
+                    <th>Device</th>
+                    <th className="text-right">Impressions</th>
+                    <th className="text-right">Clicks</th>
+                    <th className="text-right">CTR</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.devices.map((d) => (
+                    <tr key={d.device}>
+                      <td>{DEVICE_LABEL[d.device] ?? d.device}</td>
+                      <td className="text-right font-mono">{d.impressions.toLocaleString('en-NG')}</td>
+                      <td className="text-right font-mono">{d.clicks.toLocaleString('en-NG')}</td>
+                      <td className="text-right font-mono">{d.impressions ? ((d.clicks / d.impressions) * 100).toFixed(2) : '0.00'}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </Card>
+          )}
           {report.invalid.length > 0 && (
             <Card className="p-5">
               <h2 className="font-sans text-[15px] font-semibold text-ink">Filtered traffic (not charged)</h2>
+              <p className="mt-1 text-xs text-ink-3">An impression counts only when half the ad is on screen for at least one second, once per reader in ten minutes. Everything else is filtered out.</p>
               <ul className="mt-3 space-y-1.5 text-sm">
                 {report.invalid.map((r) => (
                   <li key={r.reason} className="flex justify-between gap-3">
@@ -214,11 +248,12 @@ export function CampaignPage() {
           <SlotPreview
             slot={{
               kind: c.kind,
-              label: c.kind === 'promotion' ? 'Sponsored' : 'Advertisement',
+              label: c.kind === 'promotion' || c.format === 'sponsored_story' ? 'Sponsored' : 'Advertisement',
               format: c.format,
-              headline: c.headline,
+              headline: c.headline || c.article?.title || '',
               body: c.body,
               imageUrl: c.imageUrl ?? c.article?.coverImageUrl ?? null,
+              videoUrl: c.videoUrl,
               ctaLabel: c.ctaLabel,
               advertiserName: c.kind === 'promotion' ? (c.article?.authorName ?? '') : c.accountName,
               cards: c.cards.map((x) => ({ imageUrl: x.imageUrl, headline: x.headline, clickUrl: '' })),
@@ -236,6 +271,24 @@ export function CampaignPage() {
               <dd className="text-right">{c.endsAt ? dateTime(c.endsAt) : 'When the budget is used'}</dd>
               <dt className="text-ink-3">Per reader</dt>
               <dd className="text-right">Up to {c.frequencyCap} a day</dd>
+              {c.targetDevices.length > 0 && (
+                <>
+                  <dt className="text-ink-3">Devices</dt>
+                  <dd className="text-right">{c.targetDevices.map((d) => DEVICE_LABEL[d]).join(', ')}</dd>
+                </>
+              )}
+              {c.targetSectors.length > 0 && (
+                <>
+                  <dt className="text-ink-3">Sector topics</dt>
+                  <dd className="text-right">{c.targetSectors.join(', ')}</dd>
+                </>
+              )}
+              {c.targetCountries.length > 0 && (
+                <>
+                  <dt className="text-ink-3">Countries</dt>
+                  <dd className="text-right">{c.targetCountries.join(', ')}</dd>
+                </>
+              )}
               <dt className="text-ink-3">Creative</dt>
               <dd className="text-right">Version {c.creativeVersion}</dd>
             </dl>

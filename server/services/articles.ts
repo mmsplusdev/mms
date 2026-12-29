@@ -6,7 +6,8 @@ import type { ArticleRow } from './wallet.ts';
 
 export const SUMMARY_COLUMNS = `a.id, a.slug, a.title, a.subtitle, a.category, a.author_id, a.author_name,
   a.read_time_minutes, a.preview_content, a.cover_image_url, a.status, a.review_note, a.published_at,
-  a.is_featured, a.featured_rank, a.updated_at, a.content_type, a.access_type, a.price_credits, a.tags`;
+  a.is_featured, a.featured_rank, a.updated_at, a.content_type, a.access_type, a.price_credits, a.tags,
+  COALESCE((SELECT vu.premium_until > now() FROM users vu WHERE vu.id = a.author_id), false) AS author_verified`;
 
 export interface ViewerState {
   unlocks: Map<string, string>;
@@ -63,6 +64,7 @@ export function toSummary(a: Omit<ArticleRow, 'full_content'>, settings: Setting
     contentType: a.content_type ?? 'article',
     accessType: a.access_type ?? 'premium',
     tags: a.tags ?? [],
+    authorVerified: Boolean(a.author_verified),
   };
 }
 
@@ -184,7 +186,11 @@ export async function getArticleForViewer(
   wallet: { totalCredits: number } | null,
   media?: MediaSigner
 ): Promise<ArticleDetail | null> {
-  const a = await q.one<ArticleRow>('SELECT * FROM articles WHERE id = $1 OR slug = $1', [idOrSlug]);
+  const a = await q.one<ArticleRow>(
+    `SELECT a.*, COALESCE((SELECT vu.premium_until > now() FROM users vu WHERE vu.id = a.author_id), false) AS author_verified
+     FROM articles a WHERE a.id = $1 OR a.slug = $1`,
+    [idOrSlug]
+  );
   if (!a) return null;
 
   const isOwner = viewer?.id === a.author_id;

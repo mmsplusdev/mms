@@ -210,10 +210,29 @@ describe('advertising', () => {
     assert.equal(slot.campaignId, campaignId);
     assert.equal(slot.label, 'Advertisement');
 
+    // An impression counts only once the ad has been in view for at least a second.
+    const later = () => srv.setNow(new Date(Date.now() + 1500));
+    later();
     const imp = await viewer.request('POST', '/api/ads/impression', { token: slot.token }, BROWSER);
     assert.equal(imp.json.valid, true, imp.text);
     const dup = await viewer.request('POST', '/api/ads/impression', { token: slot.token }, BROWSER);
     assert.equal(dup.json.valid, false);
+
+    // The same reader seeing the ad again within minutes is not a new impression.
+    const again = (await viewer.request('GET', '/api/ads/serve?placement=video_discovery&kind=ad', undefined, BROWSER)).json.slot;
+    srv.setNow(new Date(Date.now() + 3000));
+    assert.deepEqual((await viewer.request('POST', '/api/ads/impression', { token: again.token }, BROWSER)).json, { valid: false, reason: 'repeat_view' });
+    srv.setNow(null);
+
+    // Too soon (a script, not a reader) or from a browser that reports automation: not counted.
+    const other = srv.client();
+    const quick = (await other.request('GET', '/api/ads/serve?placement=video_discovery&kind=ad', undefined, BROWSER)).json.slot;
+    assert.deepEqual((await other.request('POST', '/api/ads/impression', { token: quick.token }, BROWSER)).json, { valid: false, reason: 'too_fast' });
+    const robot = srv.client();
+    const driven = (await robot.request('GET', '/api/ads/serve?placement=video_discovery&kind=ad', undefined, BROWSER)).json.slot;
+    later();
+    assert.deepEqual((await robot.request('POST', '/api/ads/impression', { token: driven.token, automated: true }, BROWSER)).json, { valid: false, reason: 'automation' });
+    srv.setNow(null);
 
     const bot = await srv.client().request('POST', '/api/ads/impression', { token: slot.token }, { 'User-Agent': 'curl/8.0' });
     assert.equal(bot.json.valid, false);

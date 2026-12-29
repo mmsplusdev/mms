@@ -26,6 +26,11 @@ export interface AppConfig {
   cronSecret: string | null;
   /** Salt for hashing IP addresses before storing them. */
   ipHashSalt: string;
+  /**
+   * Encrypts secrets saved in the database, such as AI provider keys. SETTINGS_ENCRYPTION_KEY
+   * when set, otherwise the session secret (changing it means re-entering saved keys).
+   */
+  settingsSecret: string;
 }
 
 function readFlag(value: string | undefined): boolean {
@@ -74,5 +79,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     blobPrivateWebhookKey: clean(env.BLOB_PRIVATE_WEBHOOK_PUBLIC_KEY),
     cronSecret: clean(env.CRON_SECRET),
     ipHashSalt: clean(env.IP_HASH_SALT) ?? sessionSecret ?? 'local-ip-salt',
+    settingsSecret: clean(env.SETTINGS_ENCRYPTION_KEY) ?? sessionSecret ?? 'local-development-session-secret-not-for-production',
   };
 }

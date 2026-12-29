@@ -11,4 +11,11 @@ export interface AppContext {
   email: EmailService;
   /** Returns the current time; tests override it to check Thursday rules. */
   now: () => Date;
+  /** The HTTP client used to call AI providers; tests swap in a fake. */
+  aiFetch: typeof fetch;
+  /**
+   * Runs work after the response is sent (on Vercel, through waitUntil so the function
+   * stays alive). Errors are logged, never thrown. Tests collect the promises to await them.
+   */
+  background: (task: Promise<unknown>) => void;
 }

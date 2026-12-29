@@ -5,17 +5,21 @@ import { useSession } from '../lib/session.tsx';
 import type { MediaAssetDto } from '../types/mms.ts';
 import { Button, errorMessage } from './ui.tsx';
 
-export type MediaKind = 'gallery-image' | 'ad-image' | 'video' | 'document' | 'captions';
+export type MediaKind = 'gallery-image' | 'ad-image' | 'ad-video' | 'ad-document' | 'video' | 'document' | 'captions';
 
 const ACCEPT: Record<MediaKind, string> = {
   'gallery-image': 'image/jpeg,image/png,image/webp,image/gif,image/avif',
   'ad-image': 'image/jpeg,image/png,image/webp,image/gif,image/avif',
+  'ad-video': 'video/mp4,video/webm',
+  'ad-document': 'application/pdf,image/jpeg,image/png,image/webp',
   video: 'video/mp4,video/webm,video/quicktime',
   document: 'application/pdf',
   captions: 'text/vtt,.vtt',
 };
 
-const PAID: MediaKind[] = ['video', 'document', 'captions'];
+const PAID: MediaKind[] = ['video', 'document', 'captions', 'ad-document'];
+/** Files that come back as a public link rather than a registered media asset. */
+const PUBLIC_LINK: MediaKind[] = ['gallery-image', 'ad-image', 'ad-video'];
 
 /** Reads a video file's length in the browser before upload. */
 function videoDuration(file: File): Promise<number | null> {
@@ -55,12 +59,25 @@ export function MediaUploadButton({
   const [error, setError] = useState<string | null>(null);
 
   if (!settings?.uploadsEnabled || !user) return null;
+  // Identity papers never go to the public store.
+  if (kind === 'ad-document' && !settings.privateMediaEnabled) return null;
 
-  const limitMb = kind === 'video' ? settings.maxVideoMb : kind === 'document' ? settings.maxDocumentMb : kind === 'captions' ? 0.5 : 5;
+  const limitMb =
+    kind === 'video'
+      ? settings.maxVideoMb
+      : kind === 'document'
+        ? settings.maxDocumentMb
+        : kind === 'captions'
+          ? 0.5
+          : kind === 'ad-video'
+            ? 50
+            : kind === 'ad-document'
+              ? 10
+              : 5;
 
   const one = async (file: File) => {
     if (file.size > limitMb * 1024 * 1024) throw new Error(`${file.name} is larger than ${limitMb} MB.`);
-    const duration = kind === 'video' ? await videoDuration(file) : null;
+    const duration = kind === 'video' || kind === 'ad-video' ? await videoDuration(file) : null;
     const { upload, uploadPresigned } = await import('@vercel/blob/client');
     const safeName = file.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-').slice(-80);
     const access = PAID.includes(kind) && settings.privateMediaEnabled ? 'private' : 'public';
@@ -75,7 +92,7 @@ export function MediaUploadButton({
       multipart: file.size > 20 * 1024 * 1024,
       onUploadProgress: (p) => setProgress(Math.round(p.percentage)),
     });
-    if (kind === 'gallery-image' || kind === 'ad-image') {
+    if (PUBLIC_LINK.includes(kind)) {
       onImage?.(blob.url, file.name.replace(/\.[^.]+$/, ''));
       return;
     }

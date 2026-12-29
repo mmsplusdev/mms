@@ -715,6 +715,174 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
         'draft', 'pending_review', 'in_review', 'approved', 'published', 'rejected', 'declined', 'archived', 'taken_down'));
     `,
   },
+  {
+    // AI providers chosen in the admin dashboard, the Premium subscription (verified badge and
+    // AI Editor), and the advertising improvements: fuller business verification, categories,
+    // refunds, device and sector targeting and stricter measurement.
+    id: '006_ai_premium_ads',
+    sql: `
+      -- API keys are encrypted with a server secret and never sent back to a browser.
+      CREATE TABLE ai_providers (
+        id TEXT PRIMARY KEY,
+        preset TEXT NOT NULL,
+        label TEXT NOT NULL,
+        protocol TEXT NOT NULL CHECK (protocol IN ('openai', 'anthropic')),
+        base_url TEXT NOT NULL,
+        model TEXT NOT NULL DEFAULT '',
+        api_key_enc TEXT,
+        key_hint TEXT,
+        key_updated_at TIMESTAMPTZ,
+        is_active BOOLEAN NOT NULL DEFAULT false,
+        last_test_at TIMESTAMPTZ,
+        last_test_ok BOOLEAN,
+        last_test_message TEXT,
+        updated_by TEXT REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE UNIQUE INDEX ai_providers_one_active ON ai_providers (is_active) WHERE is_active;
+      INSERT INTO ai_providers (id, preset, label, protocol, base_url, model, is_active)
+        VALUES ('aip-meta', 'meta', 'Meta Muse', 'openai', 'https://api.meta.ai/v1', 'muse-spark-1.3', true);
+
+      CREATE TABLE ai_usage (
+        id TEXT PRIMARY KEY,
+        user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        feature TEXT NOT NULL CHECK (feature IN ('editor_review', 'editorial_assessment', 'connection_test')),
+        provider_id TEXT,
+        provider_label TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        article_id TEXT REFERENCES articles(id) ON DELETE SET NULL,
+        ok BOOLEAN NOT NULL,
+        error TEXT,
+        input_tokens INTEGER,
+        output_tokens INTEGER,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX ai_usage_user_idx ON ai_usage (user_id, created_at DESC);
+      CREATE INDEX ai_usage_created_idx ON ai_usage (created_at DESC);
+
+      -- The AI Editor's first assessment of a Premium writer's submission, for the editors.
+      ALTER TABLE articles ADD COLUMN ai_assessment JSONB;
+
+      -- Premium: the verified badge and the AI Editor, paid in months.
+      ALTER TABLE users ADD COLUMN premium_until TIMESTAMPTZ;
+      ALTER TABLE users ADD COLUMN premium_reminded_for TIMESTAMPTZ;
+      CREATE TABLE premium_payments (
+        id TEXT PRIMARY KEY,
+        payment_ref TEXT NOT NULL UNIQUE,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        months INTEGER NOT NULL CHECK (months BETWEEN 1 AND 60),
+        currency TEXT NOT NULL CHECK (currency IN ('NGN', 'USD')),
+        amount_minor BIGINT NOT NULL CHECK (amount_minor >= 0),
+        source TEXT NOT NULL DEFAULT 'paystack' CHECK (source IN ('paystack', 'admin_grant')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'failed', 'abandoned')),
+        gateway_reference TEXT,
+        gateway_channel TEXT,
+        authorization_url TEXT,
+        failure_reason TEXT,
+        note TEXT,
+        granted_by TEXT REFERENCES users(id),
+        period_start TIMESTAMPTZ,
+        period_end TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        verified_at TIMESTAMPTZ
+      );
+      CREATE INDEX premium_payments_user_idx ON premium_payments (user_id, created_at DESC);
+
+      INSERT INTO admin_settings (key, value) VALUES
+        ('premium_price_kobo', '200000'),
+        ('premium_price_usd_cents', '200'),
+        ('premium_min_months', '3'),
+        ('premium_max_months', '24'),
+        ('premium_usd_enabled', 'false'),
+        ('ai_daily_limit', '20')
+      ON CONFLICT (key) DO NOTHING;
+
+      -- Advertising: who the business is, how to reach it, and its verification trail.
+      ALTER TABLE ad_accounts ADD COLUMN contact_name TEXT NOT NULL DEFAULT '';
+      ALTER TABLE ad_accounts ADD COLUMN business_email TEXT NOT NULL DEFAULT '';
+      ALTER TABLE ad_accounts ADD COLUMN description TEXT NOT NULL DEFAULT '';
+      ALTER TABLE ad_accounts ADD COLUMN city TEXT NOT NULL DEFAULT '';
+      ALTER TABLE ad_accounts ADD COLUMN country TEXT NOT NULL DEFAULT 'NG';
+      ALTER TABLE ad_accounts ADD COLUMN category_other TEXT NOT NULL DEFAULT '';
+      ALTER TABLE ad_accounts ADD COLUMN documents JSONB NOT NULL DEFAULT '[]'::jsonb;
+      ALTER TABLE ad_accounts ADD COLUMN rejection_reasons TEXT[] NOT NULL DEFAULT '{}';
+      ALTER TABLE ad_accounts ADD COLUMN submitted_at TIMESTAMPTZ;
+      ALTER TABLE ad_accounts ADD COLUMN resubmissions INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ad_accounts ADD COLUMN low_balance_kobo BIGINT NOT NULL DEFAULT 500000 CHECK (low_balance_kobo >= 0);
+      ALTER TABLE ad_accounts ADD COLUMN low_balance_alerted_at TIMESTAMPTZ;
+      UPDATE ad_accounts SET submitted_at = created_at WHERE kind = 'business';
+
+      CREATE TABLE ad_account_events (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES ad_accounts(id) ON DELETE CASCADE,
+        status TEXT NOT NULL,
+        note TEXT,
+        reasons TEXT[] NOT NULL DEFAULT '{}',
+        actor_id TEXT REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX ad_account_events_idx ON ad_account_events (account_id, created_at);
+      INSERT INTO ad_account_events (id, account_id, status, created_at)
+        SELECT 'aev-open-' || id, id, 'submitted', created_at FROM ad_accounts WHERE kind = 'business';
+
+      CREATE TABLE ad_business_categories (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL UNIQUE,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        active BOOLEAN NOT NULL DEFAULT true,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      INSERT INTO ad_business_categories (id, label, sort_order) VALUES
+        ('banking-finance', 'Banking, finance and fintech', 10),
+        ('insurance', 'Insurance and risk management', 20),
+        ('energy', 'Oil, gas and energy', 30),
+        ('power-renewables', 'Power and renewables', 40),
+        ('shipping', 'Shipping lines and agencies', 50),
+        ('ports-terminals', 'Ports, terminals and marine services', 60),
+        ('logistics', 'Freight, logistics and haulage', 70),
+        ('customs', 'Customs brokerage and clearing', 80),
+        ('aviation', 'Aviation and aerospace', 90),
+        ('infrastructure', 'Construction and infrastructure', 100),
+        ('real-estate', 'Real estate and property', 110),
+        ('manufacturing', 'Manufacturing and industry', 120),
+        ('agriculture', 'Agriculture and food', 130),
+        ('technology', 'Technology and telecoms', 140),
+        ('professional', 'Legal, audit and consulting', 150),
+        ('education', 'Education and training', 160),
+        ('health', 'Health and pharmaceuticals', 170),
+        ('retail', 'Retail and consumer goods', 180),
+        ('hospitality', 'Hospitality, travel and tourism', 190),
+        ('media', 'Media, marketing and events', 200),
+        ('government', 'Government, regulators and agencies', 210),
+        ('ngo', 'Non-profits and development', 220),
+        ('sports', 'Sports and entertainment', 230);
+
+      -- An advertiser asks for unused balance back; finance pays it and records the reference.
+      CREATE TABLE ad_refund_requests (
+        id TEXT PRIMARY KEY,
+        request_ref TEXT NOT NULL UNIQUE,
+        account_id TEXT NOT NULL REFERENCES ad_accounts(id),
+        user_id TEXT NOT NULL REFERENCES users(id),
+        amount_kobo BIGINT NOT NULL CHECK (amount_kobo > 0),
+        reason TEXT NOT NULL,
+        bank_details TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'paid', 'rejected')),
+        admin_note TEXT,
+        payout_reference TEXT,
+        resolved_by TEXT REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        resolved_at TIMESTAMPTZ
+      );
+      CREATE UNIQUE INDEX ad_refund_requests_one_open ON ad_refund_requests (account_id) WHERE status = 'open';
+
+      ALTER TABLE campaigns ADD COLUMN target_devices TEXT[] NOT NULL DEFAULT '{}';
+      ALTER TABLE campaigns ADD COLUMN target_sectors TEXT[] NOT NULL DEFAULT '{}';
+      ALTER TABLE ad_events ADD COLUMN device TEXT;
+      CREATE INDEX ad_events_viewer_recent_idx ON ad_events (viewer_key, created_at DESC) WHERE valid;
+    `,
+  },
 ];
 
 /** Applies any migrations not yet recorded. Safe to run on every deploy. */

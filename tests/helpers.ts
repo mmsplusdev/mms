@@ -91,6 +91,56 @@ export function createFakePaystack() {
 
 export type FakePaystack = ReturnType<typeof createFakePaystack>;
 
+/** Replies the fake AI sends, by the schema name the server asks for. */
+export const FAKE_AI_REPLIES: Record<string, unknown> = {
+  editor_review: {
+    score: 72,
+    verdict: 'minor_changes',
+    overview: 'A clear, well-sourced story that needs a tighter opening.',
+    strengths: ['Strong sourcing'],
+    improvements: [{ area: 'structure', issue: 'The news is in the third paragraph.', suggestion: 'Lead with the tariff change.' }],
+    lineEdits: [{ original: 'Port charges rose.', suggestion: 'Port charges rose by 12 per cent.', reason: 'Be specific.' }],
+    headlines: ['Lagos port charges rise ahead of the new tariff'],
+    summary: 'The story explains the new port tariff and what it means for importers.',
+    factChecks: ['Confirm the 12 per cent figure with the NPA.'],
+  },
+  editorial_assessment: {
+    score: 80,
+    recommendation: 'approve',
+    summary: 'Publishable after a light edit.',
+    strengths: ['Original reporting'],
+    concerns: ['One figure is unsourced'],
+    policyFlags: [],
+    factChecks: ['Tariff figure'],
+  },
+  connection_test: { ok: true, reply: 'Hello MMS PLUS editors today' },
+};
+
+/** A stand-in for an OpenAI-compatible AI service (Meta Muse and the others). */
+export function createFakeAi() {
+  const calls: Array<{ url: string; auth: string | null; body: any }> = [];
+  let status = 200;
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const headers = new Headers(init?.headers);
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url, auth: headers.get('authorization') ?? headers.get('x-api-key'), body });
+    if (status !== 200) return new Response(JSON.stringify({ error: { message: 'Invalid API key' } }), { status });
+    if (url.endsWith('/models')) return Response.json({ data: [{ id: 'muse-spark-1.3' }, { id: 'muse-ember-1.1' }] });
+    const name: string = body?.response_format?.json_schema?.name ?? 'connection_test';
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify(FAKE_AI_REPLIES[name] ?? {}) }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 100, completion_tokens: 50 },
+    });
+  }) as typeof fetch;
+  return {
+    fetch: fetchImpl,
+    calls,
+    /** Makes every call fail with this HTTP status; 200 restores normal replies. */
+    failWith: (s: number) => (status = s),
+  };
+}
+
 export function createFakeEmail() {
   const sent: Array<EmailTemplate & { to: string }> = [];
   const service: EmailService = {
@@ -165,7 +215,10 @@ export interface TestServer {
   ctx: AppContext;
   db: Db;
   paystack: FakePaystack;
+  ai: ReturnType<typeof createFakeAi>;
   email: ReturnType<typeof createFakeEmail>;
+  /** Waits for work the server started in the background (emails, AI assessments). */
+  settle(): Promise<void>;
   /** Moves the server clock; null returns to real time. */
   setNow(date: Date | null): void;
   client(): TestClient;
@@ -182,11 +235,18 @@ export async function startTestServer(
   const config = loadConfig({ NODE_ENV: 'test', APP_URL: TEST_ORIGIN, CRON_SECRET: 'cron-test-secret', ...opts.env });
   const paystack = createFakePaystack();
   const email = createFakeEmail();
+  const ai = createFakeAi();
+  const pending = new Set<Promise<unknown>>();
   let fixedNow: Date | null = null;
   const ctx = createContext(config, db, {
     paystack: createPaystackClient(opts.paystack === false ? null : PAYSTACK_TEST_KEY, paystack.fetch),
     email: email.service,
     now: () => fixedNow ?? new Date(),
+    aiFetch: ai.fetch,
+    background: (task) => {
+      const p = task.catch((err) => console.error('[background] task failed', err)).finally(() => pending.delete(p));
+      pending.add(p);
+    },
   });
   const app = createApp(ctx, { loadTemplate: async () => '<html><head><title>x</title></head><body></body></html>' });
   const server: Server = await new Promise((resolve) => {
@@ -198,7 +258,11 @@ export async function startTestServer(
     ctx,
     db,
     paystack,
+    ai,
     email,
+    async settle() {
+      while (pending.size) await Promise.all([...pending]);
+    },
     setNow: (d) => (fixedNow = d),
     client: () => new TestClient(baseUrl),
     async close() {

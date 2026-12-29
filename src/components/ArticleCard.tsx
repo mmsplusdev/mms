@@ -5,6 +5,7 @@ import { getCategoryTheme } from '../lib/categoryTheme.ts';
 import { date, naira } from '../lib/format.ts';
 import { stripMarkdown } from '../lib/text.ts';
 import type { ArticleCategory, ArticleSummary, ContentType } from '../types/mms.ts';
+import { VerifiedBadge } from './VerifiedBadge.tsx';
 
 const FORMAT: Record<Exclude<ContentType, 'article'>, { label: string; Icon: typeof Film }> = {
   photo: { label: 'Photo story', Icon: Images },
@@ -84,6 +85,7 @@ function Meta({ article, className = '' }: { article: ArticleSummary; className?
     <div className={`flex flex-wrap items-center gap-x-1.5 text-[13px] text-ink-3 ${className}`}>
       <Link to={`/authors/${article.authorId}`} className="relative z-10 font-medium text-ink-2 hover:text-ink hover:underline underline-offset-2">
         {article.authorName}
+        {article.authorVerified && <VerifiedBadge size="xs" className="ml-1" />}
       </Link>
       <span aria-hidden="true">·</span>
       <span>{date(article.publishedAt)}</span>
@@ -153,7 +155,8 @@ export function ArticleCard({ article, variant = 'grid', index }: { article: Art
           </h3>
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className="text-xs text-ink-3 truncate">
-              {article.authorName} · {article.readTimeMinutes} min
+              {article.authorName}
+              {article.authorVerified && <VerifiedBadge size="xs" className="ml-1" />} · {article.readTimeMinutes} min
             </span>
             <PriceTag article={article} />
           </div>
@@ -202,6 +205,7 @@ export function ArticleCard({ article, variant = 'grid', index }: { article: Art
           <div className="min-w-0 text-[13px] leading-snug">
             <Link to={`/authors/${article.authorId}`} className="relative z-10 font-medium text-ink-2 hover:text-ink hover:underline underline-offset-2">
               {article.authorName}
+              {article.authorVerified && <VerifiedBadge size="xs" className="ml-1" />}
             </Link>
             <div className="text-ink-3">
               {date(article.publishedAt)} · {article.readTimeMinutes} min

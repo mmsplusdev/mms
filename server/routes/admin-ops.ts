@@ -2,11 +2,34 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { nairaToKobo } from '../../src/lib/walletEngine.ts';
-import type { AdAccount, AppealRecord, CampaignStatus, ContentReportRow, MediaAssetDto, PrivacyRequestRow, StaffRole, SupportTicket } from '../../src/types/mms.ts';
+import type {
+  AdBusinessCategory,
+  AdminAdAnalytics,
+  AdRiskSignal,
+  AdTransactionRow,
+  AppealRecord,
+  CampaignStatus,
+  ContentReportRow,
+  MediaAssetDto,
+  PrivacyRequestRow,
+  StaffRole,
+  SupportTicket,
+} from '../../src/types/mms.ts';
+import { AD_REJECTION_REASONS } from '../../src/types/mms.ts';
 import { type AuthedRequest } from '../auth.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, clientIp, hashIp, makeId, naira, parse } from '../http.ts';
-import { type AdAccountRow, type CampaignRow, closeCampaign, loadCampaignDtos, postLedger, toAccountDto } from '../services/campaigns.ts';
+import {
+  accountHistory,
+  type AdAccountRow,
+  type CampaignRow,
+  closeCampaign,
+  loadCampaignDtos,
+  postLedger,
+  type RefundRequestRow,
+  toAccountDto,
+  toRefundRequestDto,
+} from '../services/campaigns.ts';
 import { audit } from '../services/guards.ts';
 import { emailUser, targetTitle } from '../services/mailer.ts';
 import { notify } from '../services/notify.ts';
@@ -14,7 +37,7 @@ import { getCreatorBalance } from '../services/payouts.ts';
 import { adminAreaGuard, hasPermission, requirePermission } from '../services/roles.ts';
 import { getSettings } from '../services/settings.ts';
 import { publishMedia } from './media.ts';
-import { privateStoreMode } from '../services/media.ts';
+import { deliveryUrl, loadAsset, privateStoreMode } from '../services/media.ts';
 
 /**
  * Staff operations added for the implementation document: reports and takedowns,
@@ -616,55 +639,218 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
   });
 
   // ------------------------------------------------------------ advertisers
+  type AdvertiserRow = AdAccountRow & { owner_name: string; owner_email: string; campaigns: number; spent: number | string };
+  const advertiserDto = (r: AdvertiserRow) =>
+    toAccountDto(r, 'viewer', { ownerName: r.owner_name, ownerEmail: r.owner_email, campaignCount: r.campaigns, spentNaira: naira(Number(r.spent)) });
+  const ADVERTISER_SQL = `SELECT a.*, u.name AS owner_name, u.email AS owner_email,
+      (SELECT count(*)::int FROM campaigns c WHERE c.account_id = a.id) AS campaigns,
+      (SELECT COALESCE(SUM(spent_kobo), 0) FROM campaigns c WHERE c.account_id = a.id) AS spent
+    FROM ad_accounts a JOIN users u ON u.id = a.owner_id`;
+
   router.get('/admin/advertisers', async (req, res) => {
     const status = z.enum(['pending', 'verified', 'rejected', 'suspended', 'unverified', 'all']).default('pending').parse(req.query.status ?? 'pending');
-    const rows = await ctx.db.query<AdAccountRow & { owner_name: string; owner_email: string; campaigns: number; spent: number | string }>(
-      `SELECT a.*, u.name AS owner_name, u.email AS owner_email,
-         (SELECT count(*)::int FROM campaigns c WHERE c.account_id = a.id) AS campaigns,
-         (SELECT COALESCE(SUM(spent_kobo), 0) FROM campaigns c WHERE c.account_id = a.id) AS spent
-       FROM ad_accounts a JOIN users u ON u.id = a.owner_id
-       WHERE a.kind = 'business' AND ($1 = 'all' OR a.verification_status = $1) ORDER BY a.created_at ASC`,
-      [status]
+    const q = z.string().trim().max(100).default('').parse(req.query.q ?? '');
+    const rows = await ctx.db.query<AdvertiserRow>(
+      `${ADVERTISER_SQL}
+       WHERE a.kind = 'business' AND ($1 = 'all' OR a.verification_status = $1)
+         AND ($2 = '' OR a.business_name ILIKE '%' || $2 || '%' OR u.email ILIKE '%' || $2 || '%' OR a.registration_number ILIKE '%' || $2 || '%')
+       ORDER BY CASE WHEN a.verification_status = 'pending' THEN COALESCE(a.submitted_at, a.created_at) END ASC NULLS LAST, a.created_at DESC
+       LIMIT 300`,
+      [status, q]
     );
-    const accounts: AdAccount[] = rows.map((r) =>
-      toAccountDto(r, 'viewer', { ownerName: r.owner_name, ownerEmail: r.owner_email, campaignCount: r.campaigns, spentNaira: naira(Number(r.spent)) })
+    const counts = await ctx.db.query<{ status: string; n: number }>(
+      "SELECT verification_status AS status, count(*)::int AS n FROM ad_accounts WHERE kind = 'business' GROUP BY 1"
     );
-    res.json({ accounts });
+    res.json({ accounts: rows.map(advertiserDto), counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
+  });
+
+  /** Signals that a business may not be what it says, for the reviewer to weigh. */
+  const riskSignals = async (a: AdAccountRow): Promise<AdRiskSignal[]> => {
+    const out: AdRiskSignal[] = [];
+    const host = (() => {
+      try {
+        return a.website ? new URL(a.website).hostname.replace(/^www\./, '') : '';
+      } catch {
+        return '';
+      }
+    })();
+    const twins = await ctx.db.query<{ business_name: string; phone: boolean; reg: boolean; site: boolean; status: string }>(
+      `SELECT business_name, verification_status AS status,
+         (phone <> '' AND phone = $2) AS phone,
+         (registration_number <> '' AND upper(registration_number) = upper($3)) AS reg,
+         ($4 <> '' AND regexp_replace(lower(website), '^https?://(www\\.)?([^/]+).*$', '\\2') = $4) AS site
+       FROM ad_accounts WHERE kind = 'business' AND id <> $1
+         AND ((phone <> '' AND phone = $2) OR (registration_number <> '' AND upper(registration_number) = upper($3))
+           OR ($4 <> '' AND regexp_replace(lower(website), '^https?://(www\\.)?([^/]+).*$', '\\2') = $4))
+       LIMIT 10`,
+      [a.id, a.phone, a.registration_number, host]
+    );
+    for (const t of twins) {
+      const what = [t.reg && 'registration number', t.phone && 'phone number', t.site && 'website'].filter(Boolean).join(', ');
+      out.push({ level: t.reg || t.status === 'suspended' ? 'high' : 'medium', label: `Same ${what} as ${t.business_name} (${t.status})` });
+    }
+    const history = (await ctx.db.one<{ rejected: number; refunds: number; spent: number | string; deposits: number | string }>(
+      `SELECT (SELECT count(*)::int FROM campaigns WHERE account_id = $1 AND status = 'rejected') AS rejected,
+         (SELECT count(*)::int FROM ad_refund_requests WHERE account_id = $1) AS refunds,
+         (SELECT COALESCE(SUM(spent_kobo), 0) FROM campaigns WHERE account_id = $1) AS spent,
+         (SELECT COALESCE(SUM(amount_kobo), 0) FROM campaign_ledger WHERE account_id = $1 AND entry_type = 'deposit') AS deposits`,
+      [a.id]
+    ))!;
+    if (history.rejected >= 3) out.push({ level: 'medium', label: `${history.rejected} campaigns rejected` });
+    if ((a.resubmissions ?? 0) >= 3) out.push({ level: 'medium', label: `Resubmitted ${a.resubmissions} times` });
+    if (history.refunds > 0 && Number(history.spent) === 0 && Number(history.deposits) > 0) {
+      out.push({ level: 'medium', label: 'Paid in and asked for a refund without running an ad' });
+    }
+    if (a.verification_status === 'pending' && !(a.documents ?? []).length) out.push({ level: 'medium', label: 'No documents uploaded' });
+    if (a.country === 'NG' && !a.registration_number) out.push({ level: 'medium', label: 'No CAC registration number given' });
+    return out;
+  };
+
+  router.get('/admin/advertisers/:id', async (req, res) => {
+    const row = await ctx.db.one<AdvertiserRow>(`${ADVERTISER_SQL} WHERE a.id = $1 AND a.kind = 'business'`, [String(req.params.id)]);
+    if (!row) throw new HttpError(404, 'Business not found.');
+    const campaigns = await ctx.db.query<CampaignRow>('SELECT * FROM campaigns WHERE account_id = $1 ORDER BY created_at DESC LIMIT 20', [row.id]);
+    res.json({
+      account: advertiserDto(row),
+      history: await accountHistory(ctx, row.id, true),
+      risks: await riskSignals(row),
+      campaigns: await loadCampaignDtos(ctx.db, campaigns),
+    });
   });
 
   router.post('/admin/advertisers/:id/:decision', requirePermission('moderation'), async (req: AuthedRequest, res) => {
-    const decision = z.enum(['verify', 'reject', 'suspend']).parse(req.params.decision);
-    const { note } = parse(z.object({ note: z.string().trim().max(1000).default('') }), req.body);
-    if (decision !== 'verify' && note.length < 5) throw new HttpError(400, 'Give the reason the business will see.');
+    const decision = z.enum(['verify', 'reject', 'suspend', 'reinstate']).parse(req.params.decision);
+    const { note, reasons } = parse(
+      z.object({
+        note: z.string().trim().max(1000).default(''),
+        reasons: z.array(z.enum(AD_REJECTION_REASONS.map((r) => r.id) as [string, ...string[]])).max(AD_REJECTION_REASONS.length).default([]),
+      }),
+      req.body
+    );
+    if (decision === 'reject' && !reasons.length && note.length < 5) throw new HttpError(400, 'Tick what needs fixing, or write a note the business will see.');
+    if (decision === 'suspend' && note.length < 5) throw new HttpError(400, 'Give the reason the business will see.');
     const a = await ctx.db.one<AdAccountRow>("SELECT * FROM ad_accounts WHERE id = $1 AND kind = 'business'", [String(req.params.id)]);
     if (!a) throw new HttpError(404, 'Business not found.');
-    const status = decision === 'verify' ? 'verified' : decision === 'reject' ? 'rejected' : 'suspended';
-    await ctx.db.query('UPDATE ad_accounts SET verification_status = $1, verification_note = NULLIF($2, \'\'), verified_at = CASE WHEN $1 = \'verified\' THEN now() ELSE verified_at END, verified_by = $3 WHERE id = $4', [
-      status,
-      note,
-      req.authUser!.id,
+    if (decision === 'reinstate' && a.verification_status !== 'suspended') throw new HttpError(409, 'Only suspended businesses can be reinstated.');
+    // A reinstated business that was verified before goes straight back to verified; otherwise it is checked again.
+    const status =
+      decision === 'verify' ? 'verified' : decision === 'reject' ? 'rejected' : decision === 'suspend' ? 'suspended' : a.verified_at ? 'verified' : 'pending';
+    const kept = decision === 'reject' ? reasons : [];
+    await ctx.db.query(
+      `UPDATE ad_accounts SET verification_status = $1, verification_note = NULLIF($2, ''), rejection_reasons = $5,
+         verified_at = CASE WHEN $1 = 'verified' THEN COALESCE(verified_at, now()) ELSE verified_at END, verified_by = $3
+       WHERE id = $4`,
+      [status, note, req.authUser!.id, a.id, kept]
+    );
+    await ctx.db.query('INSERT INTO ad_account_events (id, account_id, status, note, reasons, actor_id) VALUES ($1, $2, $3, $4, $5, $6)', [
+      makeId('aev'),
       a.id,
+      decision === 'reinstate' ? 'reinstated' : status,
+      note || null,
+      kept,
+      req.authUser!.id,
     ]);
     if (status === 'suspended') {
       // Suspension stops every running campaign and returns unspent budget.
       const running = await ctx.db.query<{ id: string }>("SELECT id FROM campaigns WHERE account_id = $1 AND status IN ('active', 'scheduled', 'paused', 'under_review')", [a.id]);
       for (const c of running) await ctx.db.tx((q) => closeCampaign(q, c.id, 'completed', 'advertiser suspended', req.authUser!.id));
     }
+    const labels = kept.map((id) => AD_REJECTION_REASONS.find((r) => r.id === id)?.label ?? id);
+    const name = a.business_name || 'your business';
     await notify(ctx.db, a.owner_id, 'advertiser_verification', {
-      title: status === 'verified' ? `${a.business_name} is verified` : status === 'rejected' ? `We could not verify ${a.business_name}` : `${a.business_name} is suspended`,
-      body: status === 'verified' ? 'You can now submit ad campaigns.' : note,
+      title:
+        decision === 'reinstate'
+          ? `${name} can advertise again`
+          : status === 'verified'
+            ? `${name} is verified`
+            : status === 'rejected'
+              ? `Changes needed to verify ${name}`
+              : `${name} is suspended`,
+      body: status === 'verified' ? 'You can now submit ad campaigns.' : [labels.join('. '), note].filter(Boolean).join(' ') || 'Open Ads Manager for details.',
       link: '/ads',
     });
     await emailUser(ctx, a.owner_id, (u) => ({
       template: 'advertiser_verification',
       name: u.name,
-      accountName: a.business_name || 'your business',
+      accountName: name,
       approved: status === 'verified',
       suspended: status === 'suspended',
+      reinstated: decision === 'reinstate',
       note: note || null,
+      reasons: labels,
     }));
-    await log(req, `advertiser.${decision}`, 'ad_account', a.id, { business: a.business_name, note });
+    await log(req, `advertiser.${decision}`, 'ad_account', a.id, { business: a.business_name, note, reasons: kept });
     res.json({ ok: true, status });
+  });
+
+  /** Opens a business's verification document for the reviewer. */
+  router.get('/admin/advertisers/:id/documents/:assetId', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+    const a = await ctx.db.one<AdAccountRow>("SELECT * FROM ad_accounts WHERE id = $1 AND kind = 'business'", [String(req.params.id)]);
+    const doc = (a?.documents ?? []).find((d) => d.assetId === String(req.params.assetId));
+    const asset = doc ? await loadAsset(ctx.db, doc.assetId) : null;
+    if (!a || !asset) throw new HttpError(404, 'Document not found.');
+    await log(req, 'advertiser.document_view', 'ad_account', a.id, { document: doc!.name });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.redirect(302, await deliveryUrl(ctx, asset, req.header('x-vercel-oidc-token') ?? undefined));
+  });
+
+  // ------------------------------------------------------------ business categories
+  router.get('/admin/ad-categories', async (_req, res) => {
+    const rows = await ctx.db.query<{ id: string; label: string; sort_order: number; active: boolean; accounts: number }>(
+      `SELECT c.*, (SELECT count(*)::int FROM ad_accounts a WHERE a.kind = 'business' AND a.category = c.label) AS accounts
+       FROM ad_business_categories c ORDER BY c.sort_order, c.label`
+    );
+    const other = await ctx.db.query<{ label: string; n: number }>(
+      "SELECT category_other AS label, count(*)::int AS n FROM ad_accounts WHERE kind = 'business' AND category = 'Other' AND category_other <> '' GROUP BY 1 ORDER BY n DESC LIMIT 20"
+    );
+    const categories: AdBusinessCategory[] = rows.map((r) => ({ id: r.id, label: r.label, sortOrder: r.sort_order, active: r.active, accounts: r.accounts }));
+    res.json({ categories, otherAnswers: other.map((o) => ({ label: o.label, count: o.n })) });
+  });
+
+  const categoryLabel = z.string().trim().min(3, 'Name the category.').max(80).refine((v) => v.toLowerCase() !== 'other', 'Other is always offered.');
+
+  router.post('/admin/ad-categories', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+    const { label } = parse(z.object({ label: categoryLabel }), req.body);
+    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || makeId('cat');
+    const max = (await ctx.db.one<{ m: number }>('SELECT COALESCE(MAX(sort_order), 0)::int AS m FROM ad_business_categories'))!.m;
+    try {
+      await ctx.db.query('INSERT INTO ad_business_categories (id, label, sort_order) VALUES ($1, $2, $3)', [id, label, max + 10]);
+    } catch {
+      throw new HttpError(409, 'That category already exists.');
+    }
+    await log(req, 'ad_category.create', 'ad_category', id, { label });
+    res.status(201).json({ ok: true, id });
+  });
+
+  router.patch('/admin/ad-categories/:id', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+    const body = parse(z.object({ label: categoryLabel.optional(), active: z.boolean().optional(), sortOrder: z.coerce.number().int().min(0).max(10_000).optional() }), req.body);
+    const c = await ctx.db.one<{ id: string; label: string }>('SELECT id, label FROM ad_business_categories WHERE id = $1', [String(req.params.id)]);
+    if (!c) throw new HttpError(404, 'Category not found.');
+    try {
+      await ctx.db.tx(async (q) => {
+        await q.query(
+          'UPDATE ad_business_categories SET label = COALESCE($1, label), active = COALESCE($2, active), sort_order = COALESCE($3, sort_order) WHERE id = $4',
+          [body.label ?? null, body.active ?? null, body.sortOrder ?? null, c.id]
+        );
+        // Businesses keep the category they chose under its new name.
+        if (body.label && body.label !== c.label) await q.query("UPDATE ad_accounts SET category = $1 WHERE kind = 'business' AND category = $2", [body.label, c.label]);
+      });
+    } catch {
+      throw new HttpError(409, 'Another category already has that name.');
+    }
+    await log(req, 'ad_category.update', 'ad_category', c.id, { before: c.label, ...body });
+    res.json({ ok: true });
+  });
+
+  /** Removes a category nobody uses; one in use can only be hidden. */
+  router.delete('/admin/ad-categories/:id', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+    const c = await ctx.db.one<{ id: string; label: string }>('SELECT id, label FROM ad_business_categories WHERE id = $1', [String(req.params.id)]);
+    if (!c) throw new HttpError(404, 'Category not found.');
+    const used = await ctx.db.one("SELECT 1 FROM ad_accounts WHERE kind = 'business' AND category = $1", [c.label]);
+    if (used) throw new HttpError(409, 'Businesses use this category. Hide it instead, so new businesses cannot choose it.');
+    await ctx.db.query('DELETE FROM ad_business_categories WHERE id = $1', [c.id]);
+    await log(req, 'ad_category.delete', 'ad_category', c.id, { label: c.label });
+    res.json({ ok: true });
   });
 
   // ------------------------------------------------------------ ad billing (finance)
@@ -748,6 +934,231 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
         refundsNaira: naira(Number(t.refunds)),
       })),
     });
+  });
+
+  /** Every advertising payment, newest first, with filters for status and a search over reference, account or email. */
+  router.get('/admin/ad-transactions', requirePermission('finance'), async (req, res) => {
+    const status = z.enum(['all', 'pending', 'verified', 'failed', 'abandoned']).default('all').parse(req.query.status ?? 'all');
+    const q = z.string().trim().max(100).default('').parse(req.query.q ?? '');
+    const days = z.coerce.number().int().min(1).max(365).default(90).parse(req.query.days ?? 90);
+    const rows = await ctx.db.query<{
+      id: string;
+      payment_ref: string;
+      account_id: string;
+      kind: 'creator' | 'business';
+      business_name: string;
+      owner_name: string;
+      owner_email: string;
+      amount_kobo: number | string;
+      status: AdTransactionRow['status'];
+      channel: string | null;
+      campaign_name: string | null;
+      failure_reason: string | null;
+      created_at: string;
+      verified_at: string | null;
+    }>(
+      `SELECT p.id, p.payment_ref, p.account_id, a.kind, a.business_name, u.name AS owner_name, u.email AS owner_email, p.amount_kobo, p.status,
+         p.gateway_channel AS channel, c.name AS campaign_name, p.failure_reason, p.created_at, p.verified_at
+       FROM campaign_payments p JOIN ad_accounts a ON a.id = p.account_id JOIN users u ON u.id = a.owner_id
+       LEFT JOIN campaigns c ON c.id = p.campaign_id
+       WHERE p.created_at > now() - ($1 || ' days')::interval AND ($2 = 'all' OR p.status = $2)
+         AND ($3 = '' OR p.payment_ref ILIKE '%' || $3 || '%' OR a.business_name ILIKE '%' || $3 || '%' OR u.email ILIKE '%' || $3 || '%')
+       ORDER BY p.created_at DESC LIMIT 300`,
+      [String(days), status, q]
+    );
+    const totals = (await ctx.db.one<{ verified: number | string; count: number; pending: number; failed: number }>(
+      `SELECT COALESCE(SUM(amount_kobo) FILTER (WHERE status = 'verified'), 0)::bigint AS verified,
+         count(*) FILTER (WHERE status = 'verified')::int AS count,
+         count(*) FILTER (WHERE status = 'pending')::int AS pending,
+         count(*) FILTER (WHERE status IN ('failed', 'abandoned'))::int AS failed
+       FROM campaign_payments WHERE created_at > now() - ($1 || ' days')::interval`,
+      [String(days)]
+    ))!;
+    const transactions: AdTransactionRow[] = rows.map((r) => ({
+      id: r.id,
+      ref: r.payment_ref,
+      accountId: r.account_id,
+      accountName: r.kind === 'business' ? r.business_name : `${r.owner_name} (story promotions)`,
+      accountKind: r.kind,
+      ownerEmail: r.owner_email,
+      amountNaira: naira(Number(r.amount_kobo)),
+      status: r.status,
+      channel: r.channel,
+      campaignName: r.campaign_name,
+      failureReason: r.failure_reason,
+      createdAt: r.created_at,
+      verifiedAt: r.verified_at,
+    }));
+    res.json({
+      transactions,
+      totals: { paidNaira: naira(Number(totals.verified)), paidCount: totals.count, pending: totals.pending, failed: totals.failed },
+    });
+  });
+
+  /** Delivery and quality across the ad network: valid and filtered traffic, reach, clicks and revenue. */
+  router.get('/admin/ad-analytics', async (req, res) => {
+    const days = z.coerce.number().int().min(1).max(180).default(30).parse(req.query.days ?? 30);
+    const since = `CURRENT_DATE - ${days - 1}`;
+    const t = (await ctx.db.one<{ imps: number; invalid: number; reach: number; clicks: number; revenue: number | string }>(
+      `SELECT count(*) FILTER (WHERE event_type = 'impression' AND valid)::int AS imps,
+         count(*) FILTER (WHERE event_type = 'impression' AND NOT valid)::int AS invalid,
+         count(DISTINCT viewer_key) FILTER (WHERE event_type = 'impression' AND valid)::int AS reach,
+         count(*) FILTER (WHERE event_type = 'click' AND valid)::int AS clicks,
+         COALESCE(SUM(cost_kobo) FILTER (WHERE valid), 0)::bigint AS revenue
+       FROM ad_events WHERE day >= ${since}`
+    ))!;
+    const live = (await ctx.db.one<{ active: number; advertisers: number }>(
+      "SELECT count(*) FILTER (WHERE status = 'active')::int AS active, count(DISTINCT account_id) FILTER (WHERE status IN ('active', 'scheduled', 'paused'))::int AS advertisers FROM campaigns"
+    ))!;
+    const daily = await ctx.db.query<{ day: string; imps: number; invalid: number; clicks: number; revenue: number | string }>(
+      `SELECT d::date::text AS day,
+         count(e.id) FILTER (WHERE e.event_type = 'impression' AND e.valid)::int AS imps,
+         count(e.id) FILTER (WHERE e.event_type = 'impression' AND NOT e.valid)::int AS invalid,
+         count(e.id) FILTER (WHERE e.event_type = 'click' AND e.valid)::int AS clicks,
+         COALESCE(SUM(e.cost_kobo) FILTER (WHERE e.valid), 0)::bigint AS revenue
+       FROM generate_series(${since}, CURRENT_DATE, interval '1 day') d LEFT JOIN ad_events e ON e.day = d::date
+       GROUP BY d ORDER BY d`
+    );
+    const reasons = await ctx.db.query<{ reason: string; count: number }>(
+      `SELECT COALESCE(invalid_reason, 'unknown') AS reason, count(*)::int AS count FROM ad_events WHERE day >= ${since} AND NOT valid GROUP BY 1 ORDER BY count DESC`
+    );
+    const placements = await ctx.db.query<{ placement: string; impressions: number; clicks: number }>(
+      `SELECT placement, count(*) FILTER (WHERE event_type = 'impression')::int AS impressions, count(*) FILTER (WHERE event_type = 'click')::int AS clicks
+       FROM ad_events WHERE day >= ${since} AND valid GROUP BY 1 ORDER BY impressions DESC`
+    );
+    const devices = await ctx.db.query<{ device: string; impressions: number; clicks: number }>(
+      `SELECT COALESCE(device, 'unknown') AS device, count(*) FILTER (WHERE event_type = 'impression')::int AS impressions,
+         count(*) FILTER (WHERE event_type = 'click')::int AS clicks
+       FROM ad_events WHERE day >= ${since} AND valid GROUP BY 1 ORDER BY impressions DESC`
+    );
+    const top = await ctx.db.query<{ id: string; name: string; kind: string; business_name: string; owner_name: string; imps: number; invalid: number; clicks: number; spent: number | string }>(
+      `SELECT c.id, c.name, a.kind, a.business_name, u.name AS owner_name,
+         count(e.id) FILTER (WHERE e.event_type = 'impression' AND e.valid)::int AS imps,
+         count(e.id) FILTER (WHERE e.event_type = 'impression' AND NOT e.valid)::int AS invalid,
+         count(e.id) FILTER (WHERE e.event_type = 'click' AND e.valid)::int AS clicks,
+         COALESCE(SUM(e.cost_kobo) FILTER (WHERE e.valid), 0)::bigint AS spent
+       FROM ad_events e JOIN campaigns c ON c.id = e.campaign_id JOIN ad_accounts a ON a.id = c.account_id JOIN users u ON u.id = a.owner_id
+       WHERE e.day >= ${since}
+       GROUP BY c.id, c.name, a.kind, a.business_name, u.name ORDER BY imps DESC LIMIT 15`
+    );
+    const rate = (bad: number, good: number) => (bad + good ? Math.round((bad / (bad + good)) * 1000) / 10 : 0);
+    const data: AdminAdAnalytics = {
+      days,
+      totals: {
+        impressions: t.imps,
+        invalid: t.invalid,
+        invalidRate: rate(t.invalid, t.imps),
+        reach: t.reach,
+        clicks: t.clicks,
+        ctr: t.imps ? Math.round((t.clicks / t.imps) * 10000) / 100 : 0,
+        revenueNaira: naira(Number(t.revenue)),
+        activeCampaigns: live.active,
+        advertisers: live.advertisers,
+      },
+      daily: daily.map((d) => ({ date: d.day, impressions: d.imps, invalid: d.invalid, clicks: d.clicks, revenueNaira: naira(Number(d.revenue)) })),
+      invalidReasons: reasons,
+      placements,
+      devices,
+      topCampaigns: top.map((r) => ({
+        id: r.id,
+        name: r.name,
+        accountName: r.kind === 'business' ? r.business_name : r.owner_name,
+        impressions: r.imps,
+        clicks: r.clicks,
+        spentNaira: naira(Number(r.spent)),
+        invalidRate: rate(r.invalid, r.imps),
+      })),
+    };
+    res.json(data);
+  });
+
+  // ------------------------------------------------------------ ad balance refund requests (finance)
+  const REFUND_SQL = `SELECT r.*, CASE WHEN a.kind = 'business' THEN a.business_name ELSE 'Story promotions' END AS account_name,
+      u.name AS owner_name, u.email AS owner_email, a.balance_kobo
+    FROM ad_refund_requests r JOIN ad_accounts a ON a.id = r.account_id JOIN users u ON u.id = r.user_id`;
+
+  router.get('/admin/ad-refund-requests', requirePermission('finance'), async (req, res) => {
+    const status = z.enum(['open', 'paid', 'rejected', 'all']).default('open').parse(req.query.status ?? 'open');
+    const rows = await ctx.db.query<RefundRequestRow>(`${REFUND_SQL} WHERE ($1 = 'all' OR r.status = $1) ORDER BY r.created_at ${status === 'open' ? 'ASC' : 'DESC'} LIMIT 200`, [status]);
+    res.json({ requests: rows.map((r) => toRefundRequestDto(r, { staff: true })) });
+  });
+
+  /** Records the payout: the amount leaves the balance as a refund in the ledger, and the advertiser is told. */
+  router.post('/admin/ad-refund-requests/:id/pay', requirePermission('finance'), async (req: AuthedRequest, res) => {
+    const body = parse(
+      z.object({
+        payoutReference: z.string().trim().min(4, 'Enter the bank transfer or Paystack refund reference.').max(80),
+        amountNaira: z.coerce.number().min(1).max(100_000_000).optional(),
+        note: z.string().trim().max(500).default(''),
+      }),
+      req.body
+    );
+    const r = await ctx.db.one<RefundRequestRow & { owner_id: string }>(
+      `${REFUND_SQL.replace('a.balance_kobo', 'a.balance_kobo, a.owner_id')} WHERE r.id = $1`,
+      [String(req.params.id)]
+    );
+    if (!r) throw new HttpError(404, 'Request not found.');
+    if (r.status !== 'open') throw new HttpError(409, 'This request has already been answered.');
+    const kobo = body.amountNaira === undefined ? Number(r.amount_kobo) : nairaToKobo(body.amountNaira);
+    if (kobo > Number(r.amount_kobo)) throw new HttpError(400, 'You cannot pay more than was asked for.');
+    const balance = await ctx.db.tx(async (q) => {
+      const claimed = await q.run("UPDATE ad_refund_requests SET status = 'paid', amount_kobo = $1, payout_reference = $2, admin_note = NULLIF($3, ''), resolved_by = $4, resolved_at = now() WHERE id = $5 AND status = 'open'", [
+        kobo,
+        body.payoutReference,
+        body.note,
+        req.authUser!.id,
+        r.id,
+      ]);
+      if (!claimed) throw new HttpError(409, 'This request has already been answered.');
+      return postLedger(q, {
+        accountId: r.account_id,
+        type: 'refund',
+        amountKobo: -kobo,
+        balanceDelta: -kobo,
+        referenceId: body.payoutReference,
+        description: `Unused balance refunded (${r.request_ref})`,
+        actorId: req.authUser!.id,
+      });
+    });
+    await log(req, 'ad_refund_request.pay', 'ad_account', r.account_id, { ref: r.request_ref, amountNaira: naira(kobo), payoutReference: body.payoutReference });
+    await notify(ctx.db, r.user_id, 'ad_refund', {
+      title: `Refund sent: ₦${naira(kobo).toLocaleString('en-NG')}`,
+      body: `We paid your unused ad balance back (reference ${body.payoutReference}).`,
+      link: '/ads?tab=billing',
+    });
+    await emailUser(ctx, r.user_id, (u) => ({
+      template: 'ad_account_credit',
+      name: u.name,
+      accountName: r.account_name ?? 'your ad account',
+      amount: `₦${naira(kobo).toLocaleString('en-NG')}`,
+      kind: 'refund',
+      note: `Unused balance paid back to you, reference ${body.payoutReference}.${body.note ? ` ${body.note}` : ''}`,
+    }));
+    res.json({ ok: true, balanceNaira: naira(balance) });
+  });
+
+  router.post('/admin/ad-refund-requests/:id/reject', requirePermission('finance'), async (req: AuthedRequest, res) => {
+    const { note } = parse(z.object({ note: z.string().trim().min(5, 'Tell the advertiser why.').max(500) }), req.body);
+    const r = await ctx.db.one<RefundRequestRow>(`${REFUND_SQL} WHERE r.id = $1`, [String(req.params.id)]);
+    if (!r) throw new HttpError(404, 'Request not found.');
+    const done = await ctx.db.run("UPDATE ad_refund_requests SET status = 'rejected', admin_note = $1, resolved_by = $2, resolved_at = now() WHERE id = $3 AND status = 'open'", [
+      note,
+      req.authUser!.id,
+      r.id,
+    ]);
+    if (!done) throw new HttpError(409, 'This request has already been answered.');
+    await log(req, 'ad_refund_request.reject', 'ad_account', r.account_id, { ref: r.request_ref, note });
+    await notify(ctx.db, r.user_id, 'ad_refund', { title: 'Refund request declined', body: note, link: '/ads?tab=billing' });
+    await emailUser(ctx, r.user_id, (u) => ({
+      template: 'ad_refund_request',
+      name: u.name,
+      accountName: r.account_name ?? 'your ad account',
+      amount: `₦${naira(Number(r.amount_kobo)).toLocaleString('en-NG')}`,
+      reference: r.request_ref,
+      status: 'declined',
+      note,
+    }));
+    res.json({ ok: true });
   });
 
   // ------------------------------------------------------------ media library

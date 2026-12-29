@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import type {
   AdAccount,
+  AdAccountEvent,
   AdAccountRole,
+  AdDocument,
+  AdRefundRequest,
+  DeviceTarget,
   ArticleCategory,
   ArticleStatus,
   Campaign,
@@ -44,6 +48,19 @@ export interface AdAccountRow {
   terms_accepted_at: string | null;
   balance_kobo: number | string;
   created_at: string;
+  contact_name: string;
+  business_email: string;
+  description: string;
+  city: string;
+  country: string;
+  category_other: string;
+  documents: AdDocument[] | null;
+  rejection_reasons: string[] | null;
+  submitted_at: string | null;
+  resubmissions: number;
+  low_balance_kobo: number | string;
+  low_balance_alerted_at: string | null;
+  verified_at?: string | null;
 }
 
 export interface CampaignRow {
@@ -60,6 +77,8 @@ export interface CampaignRow {
   placements: Placement[];
   target_categories: ArticleCategory[];
   target_countries: string[];
+  target_devices: DeviceTarget[];
+  target_sectors: string[];
   budget_kobo: number | string;
   daily_cap_kobo: number | string | null;
   allocated_kobo: number | string;
@@ -106,6 +125,17 @@ export function toAccountDto(a: AdAccountRow, role: AdAccountRole, extra: Partia
     address: a.address,
     verificationStatus: a.verification_status,
     verificationNote: a.verification_note,
+    rejectionReasons: a.rejection_reasons ?? [],
+    contactName: a.contact_name ?? '',
+    businessEmail: a.business_email ?? '',
+    description: a.description ?? '',
+    city: a.city ?? '',
+    country: a.country ?? 'NG',
+    categoryOther: a.category_other ?? '',
+    documents: a.documents ?? [],
+    submittedAt: a.submitted_at,
+    resubmissions: a.resubmissions ?? 0,
+    lowBalanceNaira: naira(n(a.low_balance_kobo)),
     balanceNaira: naira(n(a.balance_kobo)),
     termsAcceptedAt: a.terms_accepted_at,
     createdAt: a.created_at,
@@ -172,7 +202,7 @@ export async function postLedger(
 
 export function toCampaignDto(
   c: CampaignRow,
-  extra: { accountName: string; article?: Campaign['article']; invalidEvents?: number; ownerName?: string }
+  extra: { accountName: string; article?: Campaign['article']; invalidEvents?: number; ownerName?: string; reach?: number }
 ): Campaign {
   const allocated = n(c.allocated_kobo);
   const spent = n(c.spent_kobo);
@@ -194,6 +224,8 @@ export function toCampaignDto(
     placements: c.placements,
     targetCategories: c.target_categories,
     targetCountries: c.target_countries,
+    targetDevices: c.target_devices ?? [],
+    targetSectors: c.target_sectors ?? [],
     budgetNaira: naira(budget),
     dailyCapNaira: c.daily_cap_kobo === null ? null : naira(n(c.daily_cap_kobo)),
     allocatedNaira: naira(allocated),
@@ -226,6 +258,8 @@ export function toCampaignDto(
       costPerClickNaira: clicks ? Math.round(naira(spent) / clicks) : null,
       estimatedImpressions: Math.floor((budget * 1000) / c.cpm_kobo),
       invalidEvents: extra.invalidEvents ?? 0,
+      reach: extra.reach ?? 0,
+      frequency: extra.reach ? Math.round((impressions / extra.reach) * 10) / 10 : 0,
     },
   };
 }
@@ -251,6 +285,11 @@ export async function loadCampaignDtos(q: Queryable, rows: CampaignRow[]): Promi
     [rows.map((r) => r.id)]
   );
   const inv = new Map(invalid.map((i) => [i.campaign_id, i.n]));
+  const reach = await q.query<{ campaign_id: string; n: number }>(
+    "SELECT campaign_id, count(DISTINCT viewer_key)::int AS n FROM ad_events WHERE campaign_id = ANY($1) AND valid AND event_type = 'impression' GROUP BY campaign_id",
+    [rows.map((r) => r.id)]
+  );
+  const rch = new Map(reach.map((i) => [i.campaign_id, i.n]));
   return rows.map((r) => {
     const a = acct.get(r.account_id);
     const article = r.article_id ? art.get(r.article_id) : undefined;
@@ -258,6 +297,7 @@ export async function loadCampaignDtos(q: Queryable, rows: CampaignRow[]): Promi
       accountName: a ? accountName(a, a.owner_name) : 'Unknown account',
       ownerName: a?.owner_name,
       invalidEvents: inv.get(r.id) ?? 0,
+      reach: rch.get(r.id) ?? 0,
       article: article
         ? { title: article.title, slug: article.slug, coverImageUrl: article.cover_image_url, category: article.category, authorName: article.author_name, status: article.status }
         : null,
@@ -387,6 +427,58 @@ export async function closeCampaign(
 }
 
 let lastSync = 0;
+let lastLowBalanceCheck = 0;
+
+/**
+ * Low-balance alerts. While campaigns are live, the money left to deliver them is the balance
+ * plus their unspent budget; when that drops below the owner's alert amount they hear once,
+ * by notification and email. The alert resets when funds go back above it or nothing is live.
+ */
+export async function alertLowBalances(ctx: AppContext): Promise<number> {
+  const rows = await ctx.db.query<{
+    id: string;
+    owner_id: string;
+    kind: 'creator' | 'business';
+    business_name: string;
+    low_balance_kobo: number | string;
+    alerted: boolean;
+    live: number;
+    remaining: number | string;
+  }>(
+    `SELECT a.id, a.owner_id, a.kind, a.business_name, a.low_balance_kobo, a.low_balance_alerted_at IS NOT NULL AS alerted,
+       count(c.id) FILTER (WHERE c.status IN ('active', 'scheduled', 'paused'))::int AS live,
+       a.balance_kobo + COALESCE(SUM(c.allocated_kobo - c.spent_kobo) FILTER (WHERE c.status IN ('active', 'scheduled', 'paused')), 0) AS remaining
+     FROM ad_accounts a LEFT JOIN campaigns c ON c.account_id = a.id
+     WHERE a.low_balance_kobo > 0
+     GROUP BY a.id`
+  );
+  let sent = 0;
+  for (const r of rows) {
+    const below = r.live > 0 && n(r.remaining) < n(r.low_balance_kobo);
+    if (below && !r.alerted) {
+      const claimed = await ctx.db.run('UPDATE ad_accounts SET low_balance_alerted_at = now() WHERE id = $1 AND low_balance_alerted_at IS NULL', [r.id]);
+      if (!claimed) continue;
+      const name = r.kind === 'business' ? r.business_name : 'Story promotions';
+      await notify(ctx.db, r.owner_id, 'campaign_budget', {
+        title: `Low ad balance: ${money(n(r.remaining))} left`,
+        body: `${name} is below the ${money(n(r.low_balance_kobo))} alert. Top up so your campaigns keep running.`,
+        link: '/ads?tab=billing',
+      });
+      await emailUser(ctx, r.owner_id, (u) => ({
+        template: 'ad_low_balance',
+        name: u.name,
+        accountName: name,
+        balance: money(n(r.remaining)),
+        threshold: money(n(r.low_balance_kobo)),
+        live: r.live,
+      }));
+      sent++;
+    } else if (!below && r.alerted) {
+      await ctx.db.query('UPDATE ad_accounts SET low_balance_alerted_at = NULL WHERE id = $1', [r.id]);
+    }
+  }
+  return sent;
+}
 
 /**
  * Starts scheduled campaigns and finishes ones that reached their end date or
@@ -409,6 +501,10 @@ export async function syncCampaigns(db: Db, force = false, ctx?: AppContext): Pr
       const owner = await db.one<{ owner_id: string }>('SELECT owner_id FROM ad_accounts WHERE id = $1', [closed.account_id]);
       if (owner) await emailCampaignSummary(ctx, { ownerId: owner.owner_id, campaign: closed }, d.ended ? 'ended' : 'exhausted', n(d.unspent));
     }
+  }
+  if (ctx && (force || Date.now() - lastLowBalanceCheck > 10 * 60_000)) {
+    lastLowBalanceCheck = Date.now();
+    await alertLowBalances(ctx).catch((err) => console.error('[ads] low-balance check failed', err));
   }
   return { started, finished: due.length };
 }
@@ -445,10 +541,34 @@ export function readSlotToken(secret: string, token: string): SlotToken | null {
   }
 }
 
-/** Picks one eligible campaign for a placement, weighted by remaining budget. */
+/** How long a reader must go before the same campaign counts again (repeat-view filtering). */
+export const REPEAT_VIEW_MINUTES = 10;
+/** Valid impressions one reader can produce in a day across all campaigns; beyond this it looks automated. */
+export const MAX_DAILY_IMPRESSIONS_PER_VIEWER = 200;
+
+/** Mobile or desktop, from the browser's user agent. */
+export function deviceOf(userAgent: string | undefined): DeviceTarget {
+  return /Mobi|Android|iPhone|iPod|iPad|Opera Mini|IEMobile/i.test(userAgent ?? '') ? 'mobile' : 'desktop';
+}
+
+/**
+ * Picks one eligible campaign for a placement, weighted by remaining budget. Targeting:
+ * section, country, device and sector (sector campaigns appear only where the page is about
+ * that sector). Campaigns the reader saw in the last few minutes are passed over when others can run.
+ */
 export async function pickCampaign(
   db: Db,
-  opts: { placement: Placement; kind?: 'promotion' | 'ad'; category?: ArticleCategory; country?: string | null; viewerKey: string; viewerUserId: string | null; excludeArticleId?: string },
+  opts: {
+    placement: Placement;
+    kind?: 'promotion' | 'ad';
+    category?: ArticleCategory;
+    country?: string | null;
+    device?: DeviceTarget;
+    tags?: string[];
+    viewerKey: string;
+    viewerUserId: string | null;
+    excludeArticleId?: string;
+  },
   ctx?: AppContext
 ): Promise<CampaignRow | null> {
   await syncCampaigns(db, false, ctx);
@@ -465,6 +585,10 @@ export async function pickCampaign(
     params.push(opts.country.toUpperCase());
     where.push(`(cardinality(c.target_countries) = 0 OR $${params.length} = ANY(c.target_countries))`);
   }
+  params.push(opts.device ?? 'desktop');
+  where.push(`(cardinality(c.target_devices) = 0 OR $${params.length}::text = ANY(c.target_devices))`);
+  params.push(opts.tags ?? []);
+  where.push(`(cardinality(c.target_sectors) = 0 OR c.target_sectors && $${params.length}::text[])`);
   if (opts.viewerUserId) {
     params.push(opts.viewerUserId);
     where.push(`a.owner_id <> $${params.length}`);
@@ -477,16 +601,20 @@ export async function pickCampaign(
   where.push(`(c.article_id IS NULL OR EXISTS (SELECT 1 FROM articles x WHERE x.id = c.article_id AND x.status = 'published'))`);
   params.push(opts.viewerKey);
   const viewerParam = `$${params.length}`;
-  const rows = await db.query<CampaignRow & { seen_today: number; spent_today: number }>(
+  const rows = await db.query<CampaignRow & { seen_today: number; spent_today: number; seen_recently: boolean }>(
     `SELECT c.*,
        (SELECT count(*)::int FROM ad_events e WHERE e.campaign_id = c.id AND e.viewer_key = ${viewerParam} AND e.day = CURRENT_DATE AND e.valid AND e.event_type = 'impression') AS seen_today,
+       EXISTS (SELECT 1 FROM ad_events e WHERE e.campaign_id = c.id AND e.viewer_key = ${viewerParam} AND e.valid AND e.event_type = 'impression'
+         AND e.created_at > now() - interval '${REPEAT_VIEW_MINUTES} minutes') AS seen_recently,
        (SELECT COALESCE(SUM(e.cost_kobo), 0)::bigint FROM ad_events e WHERE e.campaign_id = c.id AND e.day = CURRENT_DATE AND e.valid) AS spent_today
      FROM campaigns c JOIN ad_accounts a ON a.id = c.account_id
      WHERE ${where.join(' AND ')} AND a.verification_status = 'verified'
      LIMIT 50`,
     params
   );
-  const eligible = rows.filter((r) => r.seen_today < r.frequency_cap && (r.daily_cap_kobo === null || n(r.spent_today) < n(r.daily_cap_kobo)));
+  const capped = rows.filter((r) => r.seen_today < r.frequency_cap && (r.daily_cap_kobo === null || n(r.spent_today) < n(r.daily_cap_kobo)));
+  const fresh = capped.filter((r) => !r.seen_recently);
+  const eligible = fresh.length ? fresh : capped;
   if (!eligible.length) return null;
   const weights = eligible.map((r) => Math.max(1, n(r.allocated_kobo) - n(r.spent_kobo)));
   let pick = Math.random() * weights.reduce((a, b) => a + b, 0);
@@ -499,53 +627,70 @@ export async function pickCampaign(
 
 export type EventOutcome = { valid: boolean; reason?: string };
 
+/** The shortest time an ad must be on screen before it counts: half of it visible for one second. */
+export const MIN_VIEW_MS = 1000;
+
 /**
- * Records one impression. Valid only if the token is genuine, fresh, for this
- * viewer, not a repeat, under the frequency cap, inside the daily cap and budget,
- * and not from a bot. Valid impressions draw the budget down at the CPM.
+ * Records one impression. The browser reports it only after half the slot has been on screen
+ * for a second; the server then checks again: the token is genuine and fresh, for this viewer,
+ * at least a second old, not a repeat, not automated, under the frequency, daily and budget
+ * caps. Only valid impressions draw the budget down at the campaign's CPM.
  */
 export async function recordImpression(
   ctx: AppContext,
   token: string,
-  viewer: { key: string; userId: string | null; bot: boolean }
+  viewer: { key: string; userId: string | null; bot: boolean; automation?: boolean; device?: DeviceTarget }
 ): Promise<EventOutcome> {
   const t = readSlotToken(ctx.config.sessionSecret, token);
   if (!t) return { valid: false, reason: 'bad_token' };
+  const device = viewer.device ?? null;
   const settle = async (valid: boolean, reason: string | null, cost = 0) => {
     try {
       await ctx.db.query(
-        `INSERT INTO ad_events (id, campaign_id, event_type, token_id, viewer_key, placement, valid, invalid_reason, cost_kobo)
-         VALUES ($1, $2, 'impression', $3, $4, $5, $6, $7, $8)`,
-        [makeId('ade'), t.c, t.n, viewer.key, t.p, valid, reason, cost]
+        `INSERT INTO ad_events (id, campaign_id, event_type, token_id, viewer_key, placement, valid, invalid_reason, cost_kobo, device)
+         VALUES ($1, $2, 'impression', $3, $4, $5, $6, $7, $8, $9)`,
+        [makeId('ade'), t.c, t.n, viewer.key, t.p, valid, reason, cost, device]
       );
       return true;
     } catch {
       return false; // the same token was already counted
     }
   };
-  if (viewer.bot) return (await settle(false, 'bot'), { valid: false, reason: 'bot' });
-  if (Date.now() - t.t > 30 * 60 * 1000) return (await settle(false, 'expired'), { valid: false, reason: 'expired' });
-  if (t.v !== viewer.key) return (await settle(false, 'viewer_mismatch'), { valid: false, reason: 'viewer_mismatch' });
+  const reject = async (reason: string) => (await settle(false, reason), { valid: false, reason });
+  const age = ctx.now().getTime() - t.t;
+  if (viewer.bot) return reject('bot');
+  if (viewer.automation) return reject('automation');
+  if (age > 30 * 60 * 1000) return reject('expired');
+  if (age < MIN_VIEW_MS) return reject('too_fast');
+  if (t.v !== viewer.key) return reject('viewer_mismatch');
 
   let budgetAlert: { ownerId: string; campaign: CampaignRow } | null = null;
   const outcome = await ctx.db.tx(async (q): Promise<EventOutcome> => {
     const c = await q.one<CampaignRow>('SELECT * FROM campaigns WHERE id = $1 FOR UPDATE', [t.c]);
     const fail = async (reason: string) => {
       await q.query(
-        `INSERT INTO ad_events (id, campaign_id, event_type, token_id, viewer_key, placement, valid, invalid_reason)
-         VALUES ($1, $2, 'impression', $3, $4, $5, false, $6) ON CONFLICT (token_id, event_type) DO NOTHING`,
-        [makeId('ade'), t.c, t.n, viewer.key, t.p, reason]
+        `INSERT INTO ad_events (id, campaign_id, event_type, token_id, viewer_key, placement, valid, invalid_reason, device)
+         VALUES ($1, $2, 'impression', $3, $4, $5, false, $6, $7) ON CONFLICT (token_id, event_type) DO NOTHING`,
+        [makeId('ade'), t.c, t.n, viewer.key, t.p, reason, device]
       );
       return { valid: false, reason };
     };
     if (!c || c.status !== 'active') return fail('not_active');
     const dup = await q.one('SELECT 1 FROM ad_events WHERE token_id = $1 AND event_type = $2', [t.n, 'impression']);
     if (dup) return { valid: false, reason: 'duplicate' };
-    const seen = await q.one<{ n: number }>(
-      "SELECT count(*)::int AS n FROM ad_events WHERE campaign_id = $1 AND viewer_key = $2 AND day = CURRENT_DATE AND valid AND event_type = 'impression'",
+    const seen = await q.one<{ today: number; recent: number }>(
+      `SELECT count(*) FILTER (WHERE day = CURRENT_DATE)::int AS today,
+         count(*) FILTER (WHERE created_at > now() - interval '${REPEAT_VIEW_MINUTES} minutes')::int AS recent
+       FROM ad_events WHERE campaign_id = $1 AND viewer_key = $2 AND valid AND event_type = 'impression'`,
       [c.id, viewer.key]
     );
-    if ((seen?.n ?? 0) >= c.frequency_cap) return fail('frequency_cap');
+    if ((seen?.recent ?? 0) > 0) return fail('repeat_view');
+    if ((seen?.today ?? 0) >= c.frequency_cap) return fail('frequency_cap');
+    const heavy = await q.one<{ n: number }>(
+      "SELECT count(*)::int AS n FROM ad_events WHERE viewer_key = $1 AND day = CURRENT_DATE AND valid AND event_type = 'impression'",
+      [viewer.key]
+    );
+    if ((heavy?.n ?? 0) >= MAX_DAILY_IMPRESSIONS_PER_VIEWER) return fail('excessive');
     const imps = c.valid_impressions + 1;
     const nextSpent = Math.floor((imps * c.cpm_kobo) / 1000);
     const cost = nextSpent - n(c.spent_kobo);
@@ -558,9 +703,9 @@ export async function recordImpression(
       if (n(today?.s) + cost > n(c.daily_cap_kobo)) return fail('daily_cap');
     }
     await q.query(
-      `INSERT INTO ad_events (id, campaign_id, event_type, token_id, viewer_key, placement, valid, cost_kobo)
-       VALUES ($1, $2, 'impression', $3, $4, $5, true, $6)`,
-      [makeId('ade'), c.id, t.n, viewer.key, t.p, cost]
+      `INSERT INTO ad_events (id, campaign_id, event_type, token_id, viewer_key, placement, valid, cost_kobo, device)
+       VALUES ($1, $2, 'impression', $3, $4, $5, true, $6, $7)`,
+      [makeId('ade'), c.id, t.n, viewer.key, t.p, cost, device]
     );
     const updated = (await q.one<CampaignRow>(
       'UPDATE campaigns SET valid_impressions = $1, spent_kobo = $2, updated_at = now() WHERE id = $3 RETURNING *',
@@ -610,7 +755,7 @@ async function emailCampaignSummary(
 export async function recordClick(
   ctx: AppContext,
   token: string,
-  viewer: { key: string; bot: boolean },
+  viewer: { key: string; bot: boolean; device?: DeviceTarget },
   cardIndex: number | null
 ): Promise<{ destination: string; valid: boolean }> {
   const t = readSlotToken(ctx.config.sessionSecret, token);
@@ -624,14 +769,18 @@ export async function recordClick(
   const destination = campaignDestination(c, cardIndex);
   let reason: string | null = null;
   if (viewer.bot) reason = 'bot';
-  else if (Date.now() - t.t > 2 * 60 * 60 * 1000) reason = 'expired';
+  else if (ctx.now().getTime() - t.t > 2 * 60 * 60 * 1000) reason = 'expired';
   else if (t.v !== viewer.key) reason = 'viewer_mismatch';
   else if (!(await ctx.db.one("SELECT 1 FROM ad_events WHERE token_id = $1 AND event_type = 'impression' AND valid", [t.n]))) reason = 'no_impression';
+  else if (await ctx.db.one("SELECT 1 FROM ad_events WHERE campaign_id = $1 AND viewer_key = $2 AND event_type = 'click' AND valid AND day = CURRENT_DATE", [c.id, viewer.key])) {
+    // One counted click per reader per campaign per day keeps the click rate honest.
+    reason = 'repeat_click';
+  }
   try {
     await ctx.db.query(
-      `INSERT INTO ad_events (id, campaign_id, event_type, token_id, viewer_key, placement, valid, invalid_reason)
-       VALUES ($1, $2, 'click', $3, $4, $5, $6, $7)`,
-      [makeId('ade'), c.id, t.n, viewer.key, t.p, reason === null, reason]
+      `INSERT INTO ad_events (id, campaign_id, event_type, token_id, viewer_key, placement, valid, invalid_reason, device)
+       VALUES ($1, $2, 'click', $3, $4, $5, $6, $7, $8)`,
+      [makeId('ade'), c.id, t.n, viewer.key, t.p, reason === null, reason, viewer.device ?? null]
     );
     if (reason === null) await ctx.db.query('UPDATE campaigns SET valid_clicks = valid_clicks + 1 WHERE id = $1', [c.id]);
   } catch {
@@ -653,6 +802,7 @@ function withUtm(url: string, utm: Campaign['utm'], ref: string): string {
 }
 
 export function campaignDestination(c: CampaignRow & { article_slug?: string | null; owner_id?: string }, cardIndex: number | null): string {
+  if (c.kind === 'ad' && c.format === 'sponsored_story') return c.article_slug ? `/articles/${c.article_slug}?via=sponsored` : '/';
   if (c.kind === 'promotion') {
     if (c.objective === 'profile_visits' && c.owner_id) return `/authors/${c.owner_id}`;
     return c.article_slug ? `/articles/${c.article_slug}?via=sponsored` : '/';
@@ -664,4 +814,63 @@ export function campaignDestination(c: CampaignRow & { article_slug?: string | n
 
 export function priceFor(settings: Settings, kind: 'promotion' | 'ad'): number {
   return kind === 'promotion' ? settings.promotionCpmKobo : settings.adCpmKobo;
+}
+
+/** The verification history of a business account. Staff see who acted; owners see what happened. */
+export async function accountHistory(ctx: AppContext, accountId: string, staff: boolean): Promise<AdAccountEvent[]> {
+  const rows = await ctx.db.query<{ status: string; note: string | null; reasons: string[]; actor_name: string | null; actor_staff: boolean; created_at: string }>(
+    `SELECT e.status, e.note, e.reasons, u.name AS actor_name,
+       COALESCE(u.role = 'admin' OR EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role IN ('editor', 'finance')), false) AS actor_staff,
+       e.created_at
+     FROM ad_account_events e LEFT JOIN users u ON u.id = e.actor_id
+     WHERE e.account_id = $1 ORDER BY e.created_at DESC LIMIT 50`,
+    [accountId]
+  );
+  return rows.map((r) => ({
+    status: r.status,
+    note: r.note,
+    reasons: r.reasons ?? [],
+    // Advertisers see "MMS PLUS" for staff decisions rather than a reviewer's name.
+    actorName: staff ? r.actor_name : r.actor_staff ? 'MMS PLUS' : r.actor_name,
+    createdAt: r.created_at,
+  }));
+}
+
+export interface RefundRequestRow {
+  id: string;
+  request_ref: string;
+  account_id: string;
+  user_id: string;
+  amount_kobo: number | string;
+  reason: string;
+  bank_details: string;
+  status: AdRefundRequest['status'];
+  admin_note: string | null;
+  payout_reference: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  account_name?: string;
+  owner_name?: string;
+  owner_email?: string;
+  balance_kobo?: number | string;
+}
+
+export function toRefundRequestDto(r: RefundRequestRow, opts: { staff?: boolean } = {}): AdRefundRequest {
+  return {
+    id: r.id,
+    ref: r.request_ref,
+    accountId: r.account_id,
+    accountName: r.account_name ?? '',
+    amountNaira: naira(n(r.amount_kobo)),
+    reason: r.reason,
+    bankDetails: r.bank_details,
+    status: r.status,
+    adminNote: r.admin_note,
+    payoutReference: r.payout_reference,
+    createdAt: r.created_at,
+    resolvedAt: r.resolved_at,
+    ...(opts.staff
+      ? { ownerName: r.owner_name, ownerEmail: r.owner_email, balanceNaira: r.balance_kobo === undefined ? undefined : naira(n(r.balance_kobo)) }
+      : {}),
+  };
 }

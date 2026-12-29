@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router';
 import { ExternalLink, MapPin } from 'lucide-react';
 import { ArticleCard, CategoryLabel } from '../components/ArticleCard.tsx';
 import { Avatar, buttonClass, EmptyState, Page, SectionTitle, Skeleton } from '../components/ui.tsx';
+import { VerifiedBadge } from '../components/VerifiedBadge.tsx';
 import { api } from '../lib/api.ts';
 import { coverageLabel } from '../lib/coverage.ts';
 import { date } from '../lib/format.ts';
@@ -90,7 +91,11 @@ export function AuthorPage() {
           </div>
           <div className="min-w-0">
             <div className="eyebrow text-brass-ink">{ROLE_LINE[author.role] ?? 'Writer'}</div>
-            <h1 className="mt-2 text-[38px] sm:text-[48px] leading-[1.02] font-medium text-ink text-balance">{author.name}</h1>
+            <h1 className="mt-2 text-[38px] sm:text-[48px] leading-[1.02] font-medium text-ink text-balance">
+              {author.name}
+              {author.verified && <VerifiedBadge size="md" className="ml-2 [&>svg]:w-7 [&>svg]:h-7" />}
+            </h1>
+            {author.verified && <div className="mt-1 text-[13px] text-info">Verified MMS PLUS Premium member</div>}
             {(author.headline || author.location) && (
               <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px] text-ink-2">
                 {author.headline && <span className="font-medium">{author.headline}</span>}

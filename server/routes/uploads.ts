@@ -15,6 +15,10 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MEDIA_KINDS: Record<string, { types: string[]; maxBytes: number; private: boolean }> = {
   'gallery-image': { types: IMAGE_TYPES, maxBytes: MAX_IMAGE_BYTES, private: false },
   'ad-image': { types: IMAGE_TYPES, maxBytes: MAX_IMAGE_BYTES, private: false },
+  // Ad videos play to every reader, so they are public; keep them short and light for phones.
+  'ad-video': { types: ['video/mp4', 'video/webm'], maxBytes: 50 * 1024 * 1024, private: false },
+  // A business's registration papers and ID: private, seen only by the owner and the verification desk.
+  'ad-document': { types: ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'], maxBytes: 10 * 1024 * 1024, private: true },
   video: { types: ['video/mp4', 'video/webm', 'video/quicktime'], maxBytes: 0, private: true },
   document: { types: ['application/pdf'], maxBytes: 0, private: true },
   captions: { types: ['text/vtt'], maxBytes: 512 * 1024, private: true },
@@ -54,7 +58,11 @@ export function createUploadsRouter(ctx: AppContext): Router {
 
     /** Who may upload what, and where; shared by both upload flows. */
     const constraints = (pathname: string) => {
-      if (kind !== 'avatar' && !['creator', 'publisher', 'admin'].includes(user.role) && !user.staffRoles.includes('advertiser')) {
+      if (kind === 'ad-document') {
+        // Anyone setting up a business account can attach papers, before they are an advertiser.
+        if (!user.emailVerified) throw new HttpError(403, 'Please verify your email address first.');
+        if (!privateStoreMode(ctx)) throw new HttpError(503, 'Document uploads are not switched on yet. You can add documents later.');
+      } else if (kind !== 'avatar' && !['creator', 'publisher', 'admin'].includes(user.role) && !user.staffRoles.includes('advertiser')) {
         throw new HttpError(403, 'Only creator and advertiser accounts can upload media.');
       }
       // Keep every upload inside the user's own folder.

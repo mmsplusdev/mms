@@ -195,6 +195,13 @@ export interface UserProfile {
   /** Coverage-area tags the writer covers. */
   expertise: string[];
   profileCompleted: boolean;
+  /** Premium: the verified badge and the AI Editor, while `until` is in the future. */
+  premium: PremiumStatus;
+}
+
+export interface PremiumStatus {
+  active: boolean;
+  until: string | null;
 }
 
 export interface WalletSummary {
@@ -247,6 +254,8 @@ export interface ArticleSummary {
   contentType: ContentType;
   accessType: AccessType;
   tags: string[];
+  /** The author holds an active Premium subscription (verified badge). */
+  authorVerified: boolean;
 }
 
 export interface ArticleDetail extends ArticleSummary {
@@ -297,6 +306,8 @@ export interface AuthorProfile {
   websiteUrl: string | null;
   socialLinks: ProfileLinks;
   expertise: string[];
+  /** Holds an active Premium subscription, shown as the verified badge. */
+  verified: boolean;
 }
 
 export interface CreditTransaction {
@@ -619,6 +630,7 @@ export interface AdminOverviewData {
     campaignsInReview: number;
     advertisersPending: number;
     openPrivacyRequests: number;
+    adRefundRequests: number;
   };
   packages: CreditPackage[];
   wallets: Array<{
@@ -689,6 +701,9 @@ export interface AdminArticleRow {
   authorEmail: string;
   authorPhone: string;
   authorFullName: string;
+  /** The writer holds Premium: the AI Editor assesses their submissions for the editors. */
+  authorPremium: boolean;
+  aiAssessment: AiAssessment | null;
 }
 
 export interface AuditLogEntry {
@@ -879,6 +894,7 @@ export type CampaignStatus = 'draft' | 'awaiting_payment' | 'under_review' | 'sc
 export type CampaignObjective = 'reads' | 'video_views' | 'engagement' | 'profile_visits' | 'external_traffic' | 'awareness' | 'website_visits' | 'leads' | 'messages';
 export type CampaignFormat = 'sponsored_story' | 'image' | 'video' | 'carousel' | 'text' | 'profile';
 export type Placement = 'home_feed' | 'category_feed' | 'article_page' | 'video_discovery';
+export type DeviceTarget = 'mobile' | 'desktop';
 
 export const PLACEMENTS: Array<{ id: Placement; label: string; hint: string }> = [
   { id: 'home_feed', label: 'Home feed', hint: 'Between stories on the front page' },
@@ -903,6 +919,7 @@ export const AD_OBJECTIVES: Array<{ id: CampaignObjective; label: string; metric
 
 export const AD_FORMATS: Array<{ id: CampaignFormat; label: string; hint: string }> = [
   { id: 'image', label: 'Image', hint: 'One image, headline and link' },
+  { id: 'sponsored_story', label: 'Sponsored story', hint: 'Put a published MMS PLUS story in front of more readers' },
   { id: 'carousel', label: 'Carousel', hint: '2 to 6 cards, each with its own link' },
   { id: 'video', label: 'Video', hint: 'A short video with a link' },
   { id: 'text', label: 'Text and link', hint: 'Headline, two lines and a link' },
@@ -924,6 +941,10 @@ export interface CampaignMetrics {
   /** Budget ÷ price, as an estimate. Actual delivery depends on audience and inventory. */
   estimatedImpressions: number;
   invalidEvents: number;
+  /** Different readers who saw it (signed-out readers count once a day). */
+  reach: number;
+  /** Average times each reader saw it. */
+  frequency: number;
 }
 
 export interface Campaign {
@@ -941,6 +962,9 @@ export interface Campaign {
   placements: Placement[];
   targetCategories: ArticleCategory[];
   targetCountries: string[];
+  targetDevices: DeviceTarget[];
+  /** Coverage-area tags: the campaign shows on stories and feeds about these sectors. */
+  targetSectors: string[];
   budgetNaira: number;
   dailyCapNaira: number | null;
   allocatedNaira: number;
@@ -979,6 +1003,8 @@ export interface CampaignInput {
   placements: Placement[];
   targetCategories: ArticleCategory[];
   targetCountries: string[];
+  targetDevices: DeviceTarget[];
+  targetSectors: string[];
   budgetNaira: number;
   dailyCapNaira: number | null;
   startsAt: string | null;
@@ -994,8 +1020,9 @@ export interface CampaignInput {
 }
 
 export interface CampaignReport {
-  daily: Array<{ date: string; impressions: number; clicks: number; spendNaira: number }>;
+  daily: Array<{ date: string; impressions: number; clicks: number; spendNaira: number; reach: number }>;
   placements: Array<{ placement: Placement; impressions: number; clicks: number }>;
+  devices: Array<{ device: string; impressions: number; clicks: number }>;
   invalid: Array<{ reason: string; count: number }>;
   versions: Array<{ version: number; createdAt: string; headline: string }>;
 }
@@ -1013,6 +1040,20 @@ export interface AdAccount {
   address: string;
   verificationStatus: 'unverified' | 'pending' | 'verified' | 'rejected' | 'suspended';
   verificationNote: string | null;
+  /** Ids from AD_REJECTION_REASONS the reviewer ticked. */
+  rejectionReasons: string[];
+  contactName: string;
+  businessEmail: string;
+  description: string;
+  city: string;
+  country: string;
+  /** Filled in when the category is "Other". */
+  categoryOther: string;
+  documents: AdDocument[];
+  submittedAt: string | null;
+  resubmissions: number;
+  /** Below this, the owner gets a low-balance alert. */
+  lowBalanceNaira: number;
   balanceNaira: number;
   termsAcceptedAt: string | null;
   createdAt: string;
@@ -1070,4 +1111,270 @@ export interface AdSlot {
   cards: Array<{ imageUrl: string; headline: string; clickUrl: string }>;
   advertiserName: string;
   article: ArticleSummary | null;
+}
+
+// ---------------------------------------------------------------------------
+// Advertising: verification, categories, dashboard, receipts and refunds
+// ---------------------------------------------------------------------------
+
+export interface AdDocument {
+  assetId: string;
+  name: string;
+  kind: 'registration' | 'id' | 'address' | 'other';
+  uploadedAt: string;
+}
+
+export const AD_DOCUMENT_KINDS: Array<{ id: AdDocument['kind']; label: string }> = [
+  { id: 'registration', label: 'CAC certificate or business registration' },
+  { id: 'id', label: 'ID of the person acting for the business' },
+  { id: 'address', label: 'Utility bill or proof of address' },
+  { id: 'other', label: 'Other supporting document' },
+];
+
+/** What a reviewer can tick when verification does not go through. */
+export const AD_REJECTION_REASONS: Array<{ id: string; label: string }> = [
+  { id: 'name_mismatch', label: 'The business name does not match its registration' },
+  { id: 'registration', label: 'We could not confirm the registration (CAC) number' },
+  { id: 'website', label: 'The website does not work or belongs to another business' },
+  { id: 'phone', label: 'We could not reach the business on the phone number given' },
+  { id: 'address', label: 'The address is incomplete' },
+  { id: 'documents', label: 'Upload a registration certificate or proof of address' },
+  { id: 'category', label: 'The category does not match what the business does' },
+  { id: 'prohibited', label: 'We do not accept ads for this kind of business' },
+];
+
+export interface AdBusinessCategory {
+  id: string;
+  label: string;
+  sortOrder: number;
+  active: boolean;
+  accounts?: number;
+}
+
+export interface AdAccountEvent {
+  status: string;
+  note: string | null;
+  reasons: string[];
+  actorName: string | null;
+  createdAt: string;
+}
+
+export interface AdOverview {
+  account: AdAccount;
+  totals: {
+    balanceNaira: number;
+    /** Budget still inside live campaigns, not yet spent. */
+    committedNaira: number;
+    spentNaira: number;
+    depositsNaira: number;
+    refundedNaira: number;
+    active: number;
+    scheduled: number;
+    inReview: number;
+    completed: number;
+    drafts: number;
+    impressions: number;
+    reach: number;
+    clicks: number;
+    ctr: number;
+  };
+  daily: Array<{ date: string; impressions: number; clicks: number; spendNaira: number }>;
+  campaigns: Campaign[];
+  recent: CampaignLedgerEntry[];
+  lowBalance: boolean;
+  refundRequest: AdRefundRequest | null;
+}
+
+export interface AdRefundRequest {
+  id: string;
+  ref: string;
+  accountId: string;
+  accountName: string;
+  amountNaira: number;
+  reason: string;
+  bankDetails: string;
+  status: 'open' | 'paid' | 'rejected';
+  adminNote: string | null;
+  payoutReference: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+  ownerName?: string;
+  ownerEmail?: string;
+  balanceNaira?: number;
+}
+
+/** A printable receipt for a confirmed payment. */
+export interface Receipt {
+  ref: string;
+  kind: 'advertising' | 'premium';
+  title: string;
+  payerName: string;
+  payerEmail: string;
+  lines: Array<{ label: string; amount: string }>;
+  total: string;
+  currency: 'NGN' | 'USD';
+  channel: string | null;
+  paidAt: string;
+  details: Array<[string, string]>;
+}
+
+export interface AdTransactionRow {
+  id: string;
+  ref: string;
+  accountId: string;
+  accountName: string;
+  accountKind: 'creator' | 'business';
+  ownerEmail: string;
+  amountNaira: number;
+  status: CampaignPaymentRecord['status'];
+  channel: string | null;
+  campaignName: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  verifiedAt: string | null;
+}
+
+export interface AdRiskSignal {
+  level: 'high' | 'medium';
+  label: string;
+}
+
+export interface AdminAdAnalytics {
+  days: number;
+  totals: {
+    impressions: number;
+    invalid: number;
+    invalidRate: number;
+    reach: number;
+    clicks: number;
+    ctr: number;
+    revenueNaira: number;
+    activeCampaigns: number;
+    advertisers: number;
+  };
+  daily: Array<{ date: string; impressions: number; invalid: number; clicks: number; revenueNaira: number }>;
+  invalidReasons: Array<{ reason: string; count: number }>;
+  placements: Array<{ placement: string; impressions: number; clicks: number }>;
+  devices: Array<{ device: string; impressions: number; clicks: number }>;
+  topCampaigns: Array<{ id: string; name: string; accountName: string; impressions: number; clicks: number; spentNaira: number; invalidRate: number }>;
+}
+
+// ---------------------------------------------------------------------------
+// AI providers, the AI Editor and Premium
+// ---------------------------------------------------------------------------
+
+export type AiProtocol = 'openai' | 'anthropic';
+
+export interface AiPresetInfo {
+  preset: string;
+  label: string;
+  protocol: AiProtocol;
+  baseUrl: string;
+  /** Suggested model; empty when the admin should load the list and choose. */
+  model: string;
+  keyUrl: string;
+  keyHelp: string;
+  editableBaseUrl: boolean;
+  note?: string;
+}
+
+export interface AiProviderDto {
+  id: string;
+  preset: string;
+  label: string;
+  protocol: AiProtocol;
+  baseUrl: string;
+  model: string;
+  /** Only whether a key is saved and its last four characters: the key itself never leaves the server. */
+  hasKey: boolean;
+  keyHint: string | null;
+  keyUpdatedAt: string | null;
+  /** A key is saved but cannot be read with the current server secret: enter it again. */
+  keyUnreadable: boolean;
+  isActive: boolean;
+  lastTestAt: string | null;
+  lastTestOk: boolean | null;
+  lastTestMessage: string | null;
+  updatedAt: string;
+}
+
+export interface PremiumPlan {
+  monthlyNaira: number;
+  monthlyUsd: number;
+  minMonths: number;
+  maxMonths: number;
+  usdEnabled: boolean;
+}
+
+export interface AiAdminData {
+  providers: AiProviderDto[];
+  presets: AiPresetInfo[];
+  plan: PremiumPlan;
+  aiDailyLimit: number;
+  usage: {
+    last30: { total: number; ok: number; failed: number; editorReviews: number; assessments: number; inputTokens: number; outputTokens: number };
+    today: number;
+  };
+  recent: Array<{ id: string; feature: string; userName: string | null; providerLabel: string; model: string; ok: boolean; error: string | null; durationMs: number; createdAt: string }>;
+}
+
+export interface AiEditorReview {
+  score: number;
+  verdict: 'ready' | 'minor_changes' | 'major_changes';
+  overview: string;
+  strengths: string[];
+  improvements: Array<{ area: string; issue: string; suggestion: string }>;
+  lineEdits: Array<{ original: string; suggestion: string; reason: string }>;
+  headlines: string[];
+  summary: string;
+  factChecks: string[];
+  provider: string;
+  model: string;
+  ranAt: string;
+  remainingToday: number;
+}
+
+/** The AI Editor's first assessment of a Premium writer's submission, for the editors. */
+export interface AiAssessment {
+  status: 'ok' | 'failed';
+  ranAt: string;
+  provider: string;
+  model: string;
+  score: number;
+  recommendation: 'approve' | 'revise' | 'decline';
+  summary: string;
+  strengths: string[];
+  concerns: string[];
+  policyFlags: string[];
+  factChecks: string[];
+  error?: string;
+}
+
+export interface PremiumPaymentRecord {
+  id: string;
+  ref: string;
+  months: number;
+  currency: 'NGN' | 'USD';
+  amount: number;
+  source: 'paystack' | 'admin_grant';
+  status: 'pending' | 'verified' | 'failed' | 'abandoned';
+  periodStart: string | null;
+  periodEnd: string | null;
+  createdAt: string;
+  verifiedAt: string | null;
+  note: string | null;
+}
+
+export interface PremiumView {
+  plan: PremiumPlan;
+  status: PremiumStatus & { daysLeft: number };
+  ai: { available: boolean; dailyLimit: number; usedToday: number };
+  payments: PremiumPaymentRecord[];
+}
+
+export interface AdminPremiumData {
+  plan: PremiumPlan;
+  totals: { active: number; expiringSoon: number; revenueNaira: number; revenueUsd: number; last30Naira: number; last30Usd: number };
+  members: Array<{ userId: string; name: string; email: string; role: UserRole; until: string; since: string | null }>;
+  payments: Array<PremiumPaymentRecord & { userName: string; userEmail: string }>;
 }

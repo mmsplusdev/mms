@@ -1,6 +1,22 @@
 import type {
   AdAccount,
+  AdAccountEvent,
   AdBilling,
+  AdBusinessCategory,
+  AdDocument,
+  AdminAdAnalytics,
+  AdminPremiumData,
+  AdOverview,
+  AdRefundRequest,
+  AdRiskSignal,
+  AdTransactionRow,
+  AiAdminData,
+  AiAssessment,
+  AiEditorReview,
+  AiProviderDto,
+  PremiumPlan,
+  PremiumView,
+  Receipt,
   AdSlot,
   AppealRecord,
   Campaign,
@@ -136,6 +152,10 @@ export interface PublicSettings {
   /** Paystack test keys are in use: no real money moves. */
   paymentsTestMode: boolean;
   uploadsEnabled: boolean;
+  /** Premium (verified badge and AI Editor) price and the months a member can choose. */
+  premiumPlan: PremiumPlan;
+  /** An AI provider is set up and switched on, so Premium members can use the AI Editor. */
+  aiEditorAvailable: boolean;
 }
 
 export interface ResolvedReferralInfo {
@@ -244,6 +264,57 @@ export interface CheckoutStart {
   reference: string;
   authorizationUrl: string;
   accessCode: string;
+}
+
+/** What a business enters to open or update its ad account. */
+export interface BusinessInput {
+  businessName: string;
+  category: string;
+  categoryOther: string;
+  website: string;
+  phone: string;
+  businessEmail: string;
+  contactName: string;
+  registrationNumber: string;
+  address: string;
+  city: string;
+  country: string;
+  description: string;
+  documents: Array<{ assetId: string; kind: AdDocument['kind'] }>;
+  acceptTerms: boolean;
+}
+
+export interface AudienceEstimate {
+  readers: number;
+  totalReaders: number;
+  lowEstimate: number;
+  highEstimate: number;
+  mobileShare: number;
+}
+
+export interface PremiumCheckoutStart extends CheckoutStart {
+  amount: number;
+  currency: 'NGN' | 'USD';
+}
+
+export interface PremiumPaymentResult {
+  status: 'verified' | 'pending' | 'failed';
+  message: string;
+  until: string | null;
+}
+
+/** The story fields the AI Editor reads. */
+export interface AiStoryInput {
+  articleId?: string | null;
+  title: string;
+  subtitle: string;
+  summary: string;
+  previewContent: string;
+  fullContent: string;
+  category: ArticleCategory;
+  contentType: ContentType;
+  sourceReferences: string;
+  tags: string[];
 }
 
 export interface EmailPreferencesChange {
@@ -358,13 +429,29 @@ export const api = {
   myMedia: () => get<{ assets: MediaAssetDto[] }>('/creator/media'),
   deleteMedia: (id: string) => del<{ ok: true }>(`/creator/media/${id}`),
 
+  // Premium: the verified badge and the AI Editor
+  premium: {
+    view: () => get<PremiumView>('/premium'),
+    checkout: (months: number, currency: 'NGN' | 'USD') => post<PremiumCheckoutStart>('/premium/checkout', { months, currency }),
+    verify: (reference: string) => post<PremiumPaymentResult>('/premium/verify', { reference }),
+  },
+  receipt: (ref: string) => get<{ receipt: Receipt }>(`/receipts/${encodeURIComponent(ref)}`),
+  aiReview: (story: AiStoryInput) => post<{ review: AiEditorReview }>('/creator/ai/review', story),
+
   // Promotion and advertising
   ads: {
     accounts: () => get<{ accounts: AdAccount[] }>('/ads/accounts'),
-    createAccount: (input: { businessName: string; category: string; website: string; phone: string; registrationNumber: string; address: string; acceptTerms: boolean }) =>
-      post<{ account: AdAccount }>('/ads/accounts', input),
-    updateAccount: (id: string, input: { businessName: string; category: string; website: string; phone: string; registrationNumber: string; address: string; acceptTerms: boolean }) =>
-      patch<{ account: AdAccount }>(`/ads/accounts/${id}`, input),
+    categories: () => get<{ categories: AdBusinessCategory[] }>('/ads/categories'),
+    createAccount: (input: BusinessInput) => post<{ account: AdAccount }>('/ads/accounts', input),
+    updateAccount: (id: string, input: BusinessInput) => patch<{ account: AdAccount }>(`/ads/accounts/${id}`, input),
+    history: (id: string) => get<{ events: AdAccountEvent[] }>(`/ads/accounts/${id}/history`),
+    documentUrl: (id: string, assetId: string) => `/api/ads/accounts/${id}/documents/${assetId}`,
+    overview: (id: string) => get<AdOverview>(`/ads/accounts/${id}/overview`),
+    setLowBalanceAlert: (id: string, lowBalanceNaira: number) => patch<{ ok: true; lowBalanceNaira: number }>(`/ads/accounts/${id}/alerts`, { lowBalanceNaira }),
+    requestRefund: (id: string, input: { amountNaira: number; reason: string; bankDetails: string }) =>
+      post<{ request: AdRefundRequest }>(`/ads/accounts/${id}/refund-requests`, input),
+    cancelRefund: (requestId: string) => del<{ ok: true }>(`/ads/refund-requests/${requestId}`),
+    audience: (params: { categories?: string; sectors?: string; devices?: string }) => get<AudienceEstimate>(`/ads/audience${qs(params)}`),
     team: (id: string) => get<{ account: AdAccount }>(`/ads/accounts/${id}/team`),
     addMember: (id: string, email: string, role: 'manager' | 'viewer') => post<{ ok: true }>(`/ads/accounts/${id}/members`, { email, role }),
     removeMember: (id: string, userId: string) => del<{ ok: true }>(`/ads/accounts/${id}/members/${userId}`),
@@ -383,9 +470,10 @@ export const api = {
     resume: (id: string) => post<{ status: string }>(`/ads/campaigns/${id}/resume`),
     end: (id: string) => post<{ status: string }>(`/ads/campaigns/${id}/end`),
     duplicate: (id: string) => post<{ campaignId: string }>(`/ads/campaigns/${id}/duplicate`),
-    serve: (params: { placement: Placement; kind?: CampaignKind; category?: string; articleId?: string }) =>
+    serve: (params: { placement: Placement; kind?: CampaignKind; category?: string; articleId?: string; tag?: string }) =>
       get<{ slot: AdSlot | null }>(`/ads/serve${qs(params)}`).catch(() => ({ slot: null })),
-    impression: (token: string) => post<{ valid: boolean }>('/ads/impression', { token }).catch(() => ({ valid: false })),
+    impression: (token: string, automated = false) =>
+      post<{ valid: boolean }>('/ads/impression', automated ? { token, automated } : { token }).catch(() => ({ valid: false })),
   },
 
   // Admin
@@ -409,9 +497,39 @@ export const api = {
     campaigns: (kind?: CampaignKind, status?: string) => get<{ campaigns: Campaign[] }>(`/admin/campaigns${qs({ kind, status })}`),
     approveCampaign: (id: string) => post<{ ok: true; status: string }>(`/admin/campaigns/${id}/approve`),
     rejectCampaign: (id: string, note: string) => post<{ ok: true }>(`/admin/campaigns/${id}/reject`, { note }),
-    advertisers: (status = 'pending') => get<{ accounts: AdAccount[] }>(`/admin/advertisers${qs({ status })}`),
-    decideAdvertiser: (id: string, decision: 'verify' | 'reject' | 'suspend', note: string) =>
-      post<{ ok: true; status: string }>(`/admin/advertisers/${id}/${decision}`, { note }),
+    advertisers: (status = 'pending', q = '') =>
+      get<{ accounts: AdAccount[]; counts: Record<string, number> }>(`/admin/advertisers${qs({ status, q: q || undefined })}`),
+    advertiser: (id: string) =>
+      get<{ account: AdAccount; history: AdAccountEvent[]; risks: AdRiskSignal[]; campaigns: Campaign[] }>(`/admin/advertisers/${id}`),
+    advertiserDocumentUrl: (id: string, assetId: string) => `/api/admin/advertisers/${id}/documents/${assetId}`,
+    decideAdvertiser: (id: string, decision: 'verify' | 'reject' | 'suspend' | 'reinstate', note: string, reasons: string[] = []) =>
+      post<{ ok: true; status: string }>(`/admin/advertisers/${id}/${decision}`, { note, reasons }),
+    adCategories: () => get<{ categories: AdBusinessCategory[]; otherAnswers: Array<{ label: string; count: number }> }>('/admin/ad-categories'),
+    addAdCategory: (label: string) => post<{ ok: true; id: string }>('/admin/ad-categories', { label }),
+    updateAdCategory: (id: string, input: { label?: string; active?: boolean; sortOrder?: number }) => patch<{ ok: true }>(`/admin/ad-categories/${id}`, input),
+    deleteAdCategory: (id: string) => del<{ ok: true }>(`/admin/ad-categories/${id}`),
+    adTransactions: (params: { status?: string; q?: string; days?: number } = {}) =>
+      get<{ transactions: AdTransactionRow[]; totals: { paidNaira: number; paidCount: number; pending: number; failed: number } }>(
+        `/admin/ad-transactions${qs({ status: params.status, q: params.q || undefined, days: params.days })}`
+      ),
+    adAnalytics: (days = 30) => get<AdminAdAnalytics>(`/admin/ad-analytics${qs({ days })}`),
+    adRefundRequests: (status = 'open') => get<{ requests: AdRefundRequest[] }>(`/admin/ad-refund-requests${qs({ status })}`),
+    payAdRefund: (id: string, payoutReference: string, note = '', amountNaira?: number) =>
+      post<{ ok: true; balanceNaira: number }>(`/admin/ad-refund-requests/${id}/pay`, { payoutReference, note, amountNaira }),
+    rejectAdRefund: (id: string, note: string) => post<{ ok: true }>(`/admin/ad-refund-requests/${id}/reject`, { note }),
+    ai: () => get<AiAdminData>('/admin/ai'),
+    addAiProvider: (preset: string) => post<{ provider: AiProviderDto }>('/admin/ai/providers', { preset }),
+    updateAiProvider: (id: string, input: { label?: string; model?: string; baseUrl?: string; apiKey?: string; clearKey?: boolean }) =>
+      patch<{ provider: AiProviderDto }>(`/admin/ai/providers/${id}`, input),
+    activateAiProvider: (id: string) => post<{ ok: true }>(`/admin/ai/providers/${id}/activate`),
+    testAiProvider: (id: string) => post<{ ok: boolean; message: string }>(`/admin/ai/providers/${id}/test`),
+    aiModels: (id: string) => get<{ models: string[] }>(`/admin/ai/providers/${id}/models`),
+    deleteAiProvider: (id: string) => del<{ ok: true }>(`/admin/ai/providers/${id}`),
+    savePremiumSettings: (input: PremiumPlan & { aiDailyLimit: number }) => put<{ ok: true }>('/admin/ai/settings', input),
+    runAiAssessment: (articleId: string) => post<{ assessment: AiAssessment }>(`/admin/articles/${articleId}/ai-assessment`),
+    premium: () => get<AdminPremiumData>('/admin/premium'),
+    grantPremium: (email: string, months: number, note: string) => post<{ ok: true; until: string }>('/admin/premium/grant', { email, months, note }),
+    revokePremium: (userId: string, note: string) => post<{ ok: true }>('/admin/premium/revoke', { userId, note }),
     adjustAdAccount: (id: string, amountNaira: number, reason: string) => post<{ ok: true; balanceNaira: number }>(`/admin/ad-accounts/${id}/adjust`, { amountNaira, reason }),
     refundAdAccount: (id: string, amountNaira: number, reference: string, reason: string) =>
       post<{ ok: true; balanceNaira: number }>(`/admin/ad-accounts/${id}/refund`, { amountNaira, reference, reason }),

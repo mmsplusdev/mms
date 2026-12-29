@@ -221,6 +221,7 @@ export function SponsoredSlot({
   kind,
   category,
   articleId,
+  tag,
   variant = 'card',
   className = '',
 }: {
@@ -228,6 +229,8 @@ export function SponsoredSlot({
   kind?: CampaignKind;
   category?: string;
   articleId?: string;
+  /** The topic a feed is filtered by, for sector-targeted ads. */
+  tag?: string;
   variant?: 'card' | 'wide';
   className?: string;
 }) {
@@ -238,33 +241,49 @@ export function SponsoredSlot({
   useEffect(() => {
     let live = true;
     setSlot(null);
-    api.ads.serve({ placement, kind, category, articleId }).then((r) => live && setSlot(r.slot));
+    api.ads.serve({ placement, kind, category, articleId, tag }).then((r) => live && setSlot(r.slot));
     return () => {
       live = false;
     };
-  }, [placement, kind, category, articleId, user?.id]);
+  }, [placement, kind, category, articleId, tag, user?.id]);
 
+  // An impression counts once half the slot has been on screen for a full second while the
+  // page is in front. Switching tabs or scrolling away restarts the second.
   useEffect(() => {
     const el = ref.current;
     if (!el || !slot) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let sent = false;
+    let visible = false;
+    const stop = () => {
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+    };
+    const start = () => {
+      if (sent || timer || !visible || document.hidden) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!visible || document.hidden) return;
+        sent = true;
+        api.ads.impression(slot.token, navigator.webdriver === true);
+        io.disconnect();
+      }, 1000);
+    };
     const io = new IntersectionObserver(
       ([e]) => {
-        if (e.isIntersecting && !sent) {
-          timer = setTimeout(() => {
-            sent = true;
-            api.ads.impression(slot.token);
-            io.disconnect();
-          }, 1000);
-        } else if (timer) clearTimeout(timer);
+        visible = e.isIntersecting;
+        if (visible) start();
+        else stop();
       },
       { threshold: 0.5 }
     );
+    const onVisibility = () => (document.hidden ? stop() : start());
     io.observe(el);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       io.disconnect();
-      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
     };
   }, [slot]);
 
@@ -276,11 +295,11 @@ export function SponsoredSlot({
         <Megaphone className="w-3 h-3" aria-hidden="true" />
         {slot.label}
       </span>
-      <span className="text-ink-4 truncate">{slot.kind === 'promotion' ? `Promoted by ${slot.advertiserName}` : slot.advertiserName}</span>
+      <span className="text-ink-4 truncate">{slot.kind === 'promotion' || slot.format === 'sponsored_story' ? `Promoted by ${slot.advertiserName}` : slot.advertiserName}</span>
     </div>
   );
 
-  if (slot.kind === 'promotion' && slot.article) {
+  if ((slot.kind === 'promotion' || slot.format === 'sponsored_story') && slot.article) {
     return (
       <div ref={ref} className={`relative rounded-xl ring-1 ring-brass/30 bg-brass-soft/30 p-3 ${className}`} data-sponsored>
         <div className="px-1 pb-3">{label}</div>
@@ -310,7 +329,16 @@ export function SponsoredSlot({
       ) : (
         <a href={slot.clickUrl} rel="sponsored noopener" target="_blank" className={`group grid ${variant === 'wide' ? 'sm:grid-cols-[minmax(0,280px)_1fr]' : ''} gap-4 p-4`}>
           {slot.format === 'video' && slot.videoUrl ? (
-            <video src={slot.videoUrl} muted playsInline loop autoPlay className="w-full aspect-video rounded-lg bg-black object-cover" />
+            <video
+              src={slot.videoUrl}
+              poster={slot.imageUrl ?? undefined}
+              muted
+              playsInline
+              loop
+              autoPlay={!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches}
+              preload="metadata"
+              className="w-full aspect-video rounded-lg bg-black object-cover"
+            />
           ) : (
             slot.imageUrl && <img src={slot.imageUrl} alt="" className="w-full aspect-[16/9] rounded-lg object-cover bg-surface-2" />
           )}

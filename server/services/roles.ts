@@ -32,7 +32,11 @@ const ADMIN_AREAS: Array<[RegExp, Permission[]]> = [
   [/^\/admin\/(articles|comments|content-reports|appeals|media)(\/|$)/, ['moderation']],
   // Finance reads campaigns and business accounts for billing; decisions there still need moderation.
   [/^\/admin\/(campaigns|advertisers)(\/|$)/, ['moderation', 'finance']],
-  [/^\/admin\/(withdrawals|refund-requests|refunds|reports|exports|payments|ad-accounts|fraud-alerts|campaign-ledger)(\/|$)/, ['finance']],
+  [/^\/admin\/(withdrawals|refund-requests|refunds|reports|exports|payments|ad-accounts|fraud-alerts|campaign-ledger|ad-transactions|ad-refund-requests)(\/|$)/, ['finance']],
+  [/^\/admin\/ad-categories(\/|$)/, ['moderation']],
+  [/^\/admin\/ad-analytics(\/|$)/, ['moderation', 'finance']],
+  // Finance sees members and revenue; granting or ending Premium is for super admins (checked on the route).
+  [/^\/admin\/premium(\/|$)/, ['finance']],
   [/^\/admin\/support(\/|$)/, ['support']],
 ];
 

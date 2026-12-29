@@ -25,7 +25,10 @@ export type NotificationKind =
   | 'support_reply'
   | 'appeal_resolved'
   | 'report_resolved'
-  | 'promo_expiring';
+  | 'promo_expiring'
+  | 'premium'
+  | 'ai_assessment'
+  | 'ad_refund';
 
 export const DEFAULT_PREFS: NotificationPrefs = {
   lowBalance: true,
@@ -97,6 +100,13 @@ function inAppFor(m: EmailTemplate): { kind: NotificationKind; title: string; bo
       return { kind: 'content_rejected', title: `Revision required: ${m.title}`, body: m.note, link: m.link.replace(/^https?:\/\/[^/]+/, '') };
     case 'article_declined':
       return { kind: 'content_rejected', title: `Not accepted: ${m.title}`, body: m.note, link: m.link.replace(/^https?:\/\/[^/]+/, '') };
+    case 'premium_reminder':
+      return {
+        kind: 'premium',
+        title: m.kind === 'expiring' ? `Premium ends on ${m.until}` : 'Your Premium has ended',
+        body: m.kind === 'expiring' ? 'Renew to keep your verified badge and the AI Editor.' : 'Your verified badge and the AI Editor are off. Renew any time.',
+        link: '/premium',
+      };
     case 'refund_resolved':
       return {
         kind: 'refund_resolved',

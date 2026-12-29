@@ -255,7 +255,7 @@ export function CatalogPage() {
                     <Fragment key={a.id}>
                       <ArticleCard article={a} />
                       {/* One labelled slot in the feed, after the first row. */}
-                      {i === Math.min(2, rest.length - 1) && <SponsoredSlot placement={placement} category={category || undefined} />}
+                      {i === Math.min(2, rest.length - 1) && <SponsoredSlot placement={placement} category={category || undefined} tag={tag || undefined} />}
                     </Fragment>
                   ))}
                 </div>

@@ -1,19 +1,23 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { nairaToKobo } from '../../src/lib/walletEngine.ts';
-import type { AdBilling, AdSlot, ArticleCategory, CampaignReport, Placement } from '../../src/types/mms.ts';
+import { type Check, checkAdLink, checkBusinessName, checkEmail, checkPhone, checkRegistration, checkWebsite, formatPhone } from '../../src/lib/businessValidation.ts';
+import type { AdBilling, AdDocument, AdOverview, AdSlot, ArticleCategory, CampaignReport, Placement } from '../../src/types/mms.ts';
 import { ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
 import { type AuthedRequest, requireAuth } from '../auth.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, makeId, makeRef, naira, parse } from '../http.ts';
 import { loadViewerState, SUMMARY_COLUMNS, toSummary } from '../services/articles.ts';
+import { deliveryUrl, loadAsset } from '../services/media.ts';
 import {
   accountFor,
+  accountHistory,
   accountName,
   allocateAndSubmit,
   type AdAccountRow,
   type CampaignRow,
   closeCampaign,
+  deviceOf,
   ensureCreatorAccount,
   loadCampaignDtos,
   pickCampaign,
@@ -23,8 +27,10 @@ import {
   recordImpression,
   signSlotToken,
   toAccountDto,
+  type RefundRequestRow,
   toCampaignPaymentDto,
   toLedgerDto,
+  toRefundRequestDto,
 } from '../services/campaigns.ts';
 import { rateLimit } from '../services/guards.ts';
 import { emailStaff, emailUser, lagosDate } from '../services/mailer.ts';
@@ -39,6 +45,11 @@ const httpsUrl = z
   .url()
   .max(500)
   .refine((u) => /^https:\/\//i.test(u), 'Links must start with https://');
+/** A destination link; a missing https:// is added, as people often paste www.example.com. */
+const destinationLink = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() && !/^[a-z][a-z0-9+.-]*:/i.test(v.trim()) ? `https://${v.trim()}` : v),
+  httpsUrl
+);
 /** Creative images may also be files the platform serves itself (the sample media in the preview). */
 const creativeUrl = z.union([httpsUrl, z.string().regex(/^\/media\/[a-z0-9/_.-]+$/i, 'Use a full https:// link.')]);
 
@@ -52,6 +63,17 @@ const campaignInput = z.object({
   placements: z.array(z.enum(PLACEMENT_IDS)).min(1, 'Choose at least one placement.').max(4),
   targetCategories: z.array(z.enum(ARTICLE_CATEGORIES as [string, ...string[]])).max(5).default([]),
   targetCountries: z.array(z.string().regex(/^[A-Z]{2}$/)).max(20).default([]),
+  // Both devices is the same as no device targeting.
+  targetDevices: z
+    .array(z.enum(['mobile', 'desktop']))
+    .max(2)
+    .default([])
+    .transform((d) => (new Set(d).size === 2 ? [] : [...new Set(d)])),
+  targetSectors: z
+    .array(z.string().trim().toLowerCase().min(2).max(32).regex(/^[\p{L}\p{N} &-]+$/u, 'Sector topics can use letters, numbers, spaces and hyphens.'))
+    .max(8, 'Choose at most 8 sector topics.')
+    .default([])
+    .transform((t) => [...new Set(t)]),
   budgetNaira: z.coerce.number().min(1).max(100_000_000),
   dailyCapNaira: z.coerce.number().min(100).max(100_000_000).nullable().default(null),
   startsAt: z.iso.datetime({ offset: true }).nullable().default(null),
@@ -61,8 +83,8 @@ const campaignInput = z.object({
   imageUrl: z.union([creativeUrl, z.null()]).default(null),
   videoUrl: z.union([creativeUrl, z.null()]).default(null),
   ctaLabel: z.string().trim().max(24).default('Learn more'),
-  destinationUrl: z.union([httpsUrl, z.null()]).default(null),
-  cards: z.array(z.object({ imageUrl: creativeUrl, headline: z.string().trim().min(2).max(60), destinationUrl: httpsUrl })).max(6).default([]),
+  destinationUrl: z.union([destinationLink, z.null()]).default(null),
+  cards: z.array(z.object({ imageUrl: creativeUrl, headline: z.string().trim().min(2).max(60), destinationUrl: destinationLink })).max(6).default([]),
   utm: z.object({ source: z.string().max(40).optional(), medium: z.string().max(40).optional(), campaign: z.string().max(60).optional() }).default({}),
 });
 type CampaignInputBody = z.infer<typeof campaignInput>;
@@ -86,13 +108,96 @@ export function createCampaignsRouter(ctx: AppContext): Router {
   });
 
   const businessBody = z.object({
-    businessName: z.string().trim().min(2, 'Enter the business name.').max(120),
+    businessName: z.string().max(200),
     category: z.string().trim().min(2, 'Choose what the business does.').max(80),
-    website: z.union([httpsUrl, z.literal('')]).default(''),
-    phone: z.string().trim().min(7, 'Enter a phone number we can reach.').max(30),
-    registrationNumber: z.string().trim().max(40).default(''),
-    address: z.string().trim().min(5, 'Enter the business address.').max(300),
+    categoryOther: z.string().trim().max(80).default(''),
+    website: z.string().max(300).default(''),
+    phone: z.string().max(40),
+    businessEmail: z.string().max(200).default(''),
+    contactName: z.string().trim().min(2, 'Enter the name of the person we should contact.').max(80),
+    registrationNumber: z.string().max(60).default(''),
+    address: z.string().trim().min(8, 'Enter the full business address: street, area and city.').max(300),
+    city: z.string().trim().min(2, 'Enter the city or state.').max(80),
+    country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Choose the country.').default('NG'),
+    description: z.string().trim().max(500).default(''),
+    documents: z.array(z.object({ assetId: z.string().max(80), kind: z.enum(['registration', 'id', 'address', 'other']) })).max(6).default([]),
     acceptTerms: z.boolean({ error: 'Accept the advertising terms to continue.' }).refine((v) => v === true, 'Accept the advertising terms to continue.'),
+  });
+  type BusinessBody = z.infer<typeof businessBody>;
+
+  /** Cleans and checks the details with the same rules the form uses; a failure names the field. */
+  const cleanBusiness = async (userId: string, b: BusinessBody, existingDocs: AdDocument[] = []) => {
+    const field = (name: string, r: Check) => {
+      if (!r.ok) throw new HttpError(400, r.error, { field: name });
+      return r.value;
+    };
+    const categories = await ctx.db.query<{ label: string }>('SELECT label FROM ad_business_categories WHERE active');
+    const other = b.category === 'Other';
+    if (!other && !categories.some((c) => c.label === b.category)) throw new HttpError(400, 'Choose a category from the list, or Other.', { field: 'category' });
+    if (other && b.categoryOther.length < 3) throw new HttpError(400, 'Say what the business does.', { field: 'categoryOther' });
+    const docs: AdDocument[] = [];
+    for (const d of b.documents) {
+      const kept = existingDocs.find((x) => x.assetId === d.assetId);
+      if (kept) {
+        docs.push({ ...kept, kind: d.kind });
+        continue;
+      }
+      const asset = await ctx.db.one<{ id: string; owner_id: string; original_name: string }>('SELECT id, owner_id, original_name FROM media_assets WHERE id = $1', [d.assetId]);
+      if (!asset || asset.owner_id !== userId) throw new HttpError(400, 'One of the documents could not be found. Upload it again.', { field: 'documents' });
+      docs.push({ assetId: asset.id, name: asset.original_name || 'Document', kind: d.kind, uploadedAt: new Date().toISOString() });
+    }
+    return {
+      businessName: field('businessName', checkBusinessName(b.businessName)),
+      category: b.category,
+      categoryOther: other ? b.categoryOther : '',
+      website: field('website', checkWebsite(b.website)),
+      phone: field('phone', checkPhone(b.phone, b.country)),
+      businessEmail: field('businessEmail', checkEmail(b.businessEmail)),
+      contactName: b.contactName,
+      registrationNumber: field('registrationNumber', checkRegistration(b.registrationNumber, b.country)),
+      address: b.address,
+      city: b.city,
+      country: b.country,
+      description: b.description,
+      documents: docs,
+    };
+  };
+  type CleanBusiness = Awaited<ReturnType<typeof cleanBusiness>>;
+
+  const accountEvent = (accountId: string, status: string, actorId: string | null, note: string | null = null, reasons: string[] = []) =>
+    ctx.db.query('INSERT INTO ad_account_events (id, account_id, status, note, reasons, actor_id) VALUES ($1, $2, $3, $4, $5, $6)', [
+      makeId('aev'),
+      accountId,
+      status,
+      note,
+      reasons,
+      actorId,
+    ]);
+
+  const verificationAlert = async (user: NonNullable<AuthedRequest['authUser']>, b: CleanBusiness, resubmitted: boolean) =>
+    emailStaff(ctx, 'moderation', {
+      kind: 'advertiser',
+      title: `${resubmitted ? 'Resubmitted' : 'Business'} to verify: ${b.businessName}`,
+      summary: resubmitted
+        ? `${user.name} updated ${b.businessName} after it was not verified. It needs checking again before its ads can run.`
+        : `${user.name} opened a business ad account. It needs verifying before its ads can run.`,
+      details: [
+        ['Business', b.businessName],
+        ['Category', b.category === 'Other' ? `Other: ${b.categoryOther}` : b.category],
+        ['Contact', `${b.contactName}, ${formatPhone(b.phone)}`],
+        ...(b.website ? ([['Website', b.website]] as Array<[string, string]>) : []),
+        ...(b.registrationNumber ? ([['Registration', b.registrationNumber]] as Array<[string, string]>) : []),
+        ['Documents', b.documents.length ? `${b.documents.length} uploaded` : 'None yet'],
+      ],
+      link: '/admin?tab=advertisers',
+    });
+
+  /** The categories a business can choose, as an editor manages them. */
+  router.get('/ads/categories', async (_req, res) => {
+    const rows = await ctx.db.query<{ id: string; label: string; sort_order: number; active: boolean }>(
+      'SELECT id, label, sort_order, active FROM ad_business_categories WHERE active ORDER BY sort_order, label'
+    );
+    res.json({ categories: rows.map((r) => ({ id: r.id, label: r.label, sortOrder: r.sort_order, active: r.active })) });
   });
 
   /** A business signs up for the Ads Manager. Campaigns run only after an editor verifies it. */
@@ -102,44 +207,84 @@ export function createCampaignsRouter(ctx: AppContext): Router {
     if (!user.emailVerified) throw new HttpError(403, 'Please verify your email address first.', { emailUnverified: true });
     const existing = await ctx.db.one("SELECT 1 FROM ad_accounts WHERE owner_id = $1 AND kind = 'business'", [user.id]);
     if (existing) throw new HttpError(409, 'You already have a business account.');
+    await rateLimit(ctx.db, `ad-account:${user.id}`, 10, 60 * 60);
+    const b = await cleanBusiness(user.id, body);
     const id = makeId('adb');
     await ctx.db.tx(async (q) => {
       await q.query(
-        `INSERT INTO ad_accounts (id, owner_id, kind, business_name, category, website, phone, registration_number, address, verification_status, terms_accepted_at)
-         VALUES ($1, $2, 'business', $3, $4, $5, $6, $7, $8, 'pending', now())`,
-        [id, user.id, body.businessName, body.category, body.website, body.phone, body.registrationNumber, body.address]
+        `INSERT INTO ad_accounts (id, owner_id, kind, business_name, category, category_other, website, phone, business_email, contact_name,
+           registration_number, address, city, country, description, documents, verification_status, terms_accepted_at, submitted_at)
+         VALUES ($1, $2, 'business', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, 'pending', now(), now())`,
+        [id, user.id, b.businessName, b.category, b.categoryOther, b.website, b.phone, b.businessEmail, b.contactName, b.registrationNumber, b.address, b.city, b.country, b.description, JSON.stringify(b.documents)]
       );
       await q.query("INSERT INTO user_roles (user_id, role) VALUES ($1, 'advertiser') ON CONFLICT DO NOTHING", [user.id]);
     });
+    await accountEvent(id, 'submitted', user.id);
     const { account } = await accountFor(ctx.db, id, user.id);
-    await emailStaff(ctx, 'moderation', {
-      kind: 'advertiser',
-      title: `Business to verify: ${body.businessName}`,
-      summary: `${user.name} opened a business ad account. It needs verifying before its ads can run.`,
-      details: [
-        ['Business', body.businessName],
-        ['Category', body.category || 'Not given'],
-        ...(body.website ? ([['Website', body.website]] as Array<[string, string]>) : []),
-        ...(body.registrationNumber ? ([['CAC number', body.registrationNumber]] as Array<[string, string]>) : []),
-      ],
-      link: '/admin?tab=advertisers',
-    });
+    await verificationAlert(user, b, false);
     res.status(201).json({ account: toAccountDto(account, 'owner') });
   });
 
+  /**
+   * Updates the business details. Changes to who the business is (name, category,
+   * registration, website) send a verified account back for checks; contact details do not.
+   * A business that was not verified goes back into the queue as a resubmission.
+   */
   router.patch('/ads/accounts/:id', requireAuth, async (req: AuthedRequest, res) => {
-    const { account } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'owner');
+    const user = req.authUser!;
+    const { account } = await accountFor(ctx.db, String(req.params.id), user.id, 'owner');
     if (account.kind !== 'business') throw new HttpError(400, 'Only business accounts have a profile.');
-    const body = parse(businessBody, req.body);
-    // Changing verified details sends the account back for verification.
+    const b = await cleanBusiness(user.id, parse(businessBody, req.body), account.documents ?? []);
+    const material =
+      b.businessName !== account.business_name ||
+      b.category !== account.category ||
+      b.categoryOther !== (account.category_other ?? '') ||
+      b.registrationNumber !== account.registration_number ||
+      b.website !== account.website ||
+      b.country !== (account.country ?? 'NG');
+    const was = account.verification_status;
+    const next = was === 'suspended' ? 'suspended' : was === 'verified' && !material ? 'verified' : 'pending';
     await ctx.db.query(
-      `UPDATE ad_accounts SET business_name = $1, category = $2, website = $3, phone = $4, registration_number = $5, address = $6,
-         verification_status = CASE WHEN verification_status = 'suspended' THEN 'suspended' ELSE 'pending' END, verification_note = NULL
-       WHERE id = $7`,
-      [body.businessName, body.category, body.website, body.phone, body.registrationNumber, body.address, account.id]
+      `UPDATE ad_accounts SET business_name = $1, category = $2, category_other = $3, website = $4, phone = $5, business_email = $6,
+         contact_name = $7, registration_number = $8, address = $9, city = $10, country = $11, description = $12, documents = $13::jsonb,
+         verification_status = $14,
+         verification_note = CASE WHEN $14 = 'pending' THEN NULL ELSE verification_note END,
+         rejection_reasons = CASE WHEN $14 = 'pending' THEN '{}' ELSE rejection_reasons END,
+         submitted_at = CASE WHEN $14 = 'pending' AND verification_status <> 'pending' THEN now() ELSE submitted_at END,
+         resubmissions = resubmissions + CASE WHEN verification_status = 'rejected' THEN 1 ELSE 0 END
+       WHERE id = $15`,
+      [b.businessName, b.category, b.categoryOther, b.website, b.phone, b.businessEmail, b.contactName, b.registrationNumber, b.address, b.city, b.country, b.description, JSON.stringify(b.documents), next, account.id]
     );
-    const fresh = await accountFor(ctx.db, account.id, req.authUser!.id);
+    if (next === 'pending' && was !== 'pending') {
+      await accountEvent(account.id, was === 'rejected' ? 'resubmitted' : 'updated', user.id, was === 'verified' ? 'Business details changed after verification.' : null);
+      await verificationAlert(user, b, was === 'rejected');
+    }
+    const fresh = await accountFor(ctx.db, account.id, user.id);
     res.json({ account: toAccountDto(fresh.account, fresh.role) });
+  });
+
+  /** Verification history the owner can see: submitted, not verified (with reasons), resubmitted, verified. */
+  router.get('/ads/accounts/:id/history', requireAuth, async (req: AuthedRequest, res) => {
+    const { account } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'viewer', hasPermission(req, 'moderation'));
+    res.json({ events: await accountHistory(ctx, account.id, hasPermission(req, 'moderation')) });
+  });
+
+  /** Opens a verification document through a short-lived private link. */
+  router.get('/ads/accounts/:id/documents/:assetId', requireAuth, async (req: AuthedRequest, res) => {
+    const { account } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'viewer', hasPermission(req, 'moderation'));
+    const doc = (account.documents ?? []).find((d) => d.assetId === String(req.params.assetId));
+    const asset = doc ? await loadAsset(ctx.db, doc.assetId) : null;
+    if (!asset) throw new HttpError(404, 'Document not found.');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.redirect(302, await deliveryUrl(ctx, asset, req.header('x-vercel-oidc-token') ?? undefined));
+  });
+
+  /** The owner's low-balance alert amount (0 switches it off). */
+  router.patch('/ads/accounts/:id/alerts', requireAuth, async (req: AuthedRequest, res) => {
+    const { account } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'manager');
+    const { lowBalanceNaira } = parse(z.object({ lowBalanceNaira: z.coerce.number().min(0).max(10_000_000) }), req.body);
+    await ctx.db.query('UPDATE ad_accounts SET low_balance_kobo = $1, low_balance_alerted_at = NULL WHERE id = $2', [nairaToKobo(lowBalanceNaira), account.id]);
+    res.json({ ok: true, lowBalanceNaira });
   });
 
   router.get('/ads/accounts/:id/team', requireAuth, async (req: AuthedRequest, res) => {
@@ -200,6 +345,167 @@ export function createCampaignsRouter(ctx: AppContext): Router {
     );
     const data: AdBilling = { account: toAccountDto(account, role), ledger: ledger.map(toLedgerDto), payments: payments.map(toCampaignPaymentDto) };
     res.json(data);
+  });
+
+  /**
+   * The advertiser dashboard: balance, spend, campaigns by status, delivery totals, the
+   * last 30 days, recent money movements, the low-balance state and any refund request.
+   */
+  router.get('/ads/accounts/:id/overview', requireAuth, async (req: AuthedRequest, res) => {
+    const { account, role } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'viewer', hasPermission(req, 'finance'));
+    const rows = await ctx.db.query<CampaignRow>('SELECT * FROM campaigns WHERE account_id = $1 ORDER BY created_at DESC LIMIT 200', [account.id]);
+    const campaigns = await loadCampaignDtos(ctx.db, rows);
+    const count = (...st: string[]) => rows.filter((r) => st.includes(r.status)).length;
+    const live = rows.filter((r) => ['active', 'scheduled', 'paused'].includes(r.status));
+    const committed = live.reduce((t, r) => t + Number(r.allocated_kobo) - Number(r.spent_kobo), 0);
+    const money = (await ctx.db.one<{ deposits: number | string; refunds: number | string }>(
+      `SELECT COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'deposit'), 0)::bigint AS deposits,
+         COALESCE(-SUM(amount_kobo) FILTER (WHERE entry_type = 'refund'), 0)::bigint AS refunds
+       FROM campaign_ledger WHERE account_id = $1`,
+      [account.id]
+    ))!;
+    const delivery = (await ctx.db.one<{ impressions: number; clicks: number; reach: number }>(
+      `SELECT count(*) FILTER (WHERE e.event_type = 'impression')::int AS impressions,
+         count(*) FILTER (WHERE e.event_type = 'click')::int AS clicks,
+         count(DISTINCT e.viewer_key) FILTER (WHERE e.event_type = 'impression')::int AS reach
+       FROM ad_events e JOIN campaigns c ON c.id = e.campaign_id WHERE c.account_id = $1 AND e.valid`,
+      [account.id]
+    ))!;
+    const daily = await ctx.db.query<{ day: string; impressions: number; clicks: number; spend: number | string }>(
+      `SELECT d::date::text AS day,
+         count(e.id) FILTER (WHERE e.event_type = 'impression')::int AS impressions,
+         count(e.id) FILTER (WHERE e.event_type = 'click')::int AS clicks,
+         COALESCE(SUM(e.cost_kobo), 0)::bigint AS spend
+       FROM generate_series(CURRENT_DATE - 29, CURRENT_DATE, interval '1 day') d
+       LEFT JOIN (SELECT e.* FROM ad_events e JOIN campaigns c ON c.id = e.campaign_id WHERE c.account_id = $1 AND e.valid) e ON e.day = d::date
+       GROUP BY d ORDER BY d`,
+      [account.id]
+    );
+    const recent = await ctx.db.query<Parameters<typeof toLedgerDto>[0]>(
+      `SELECT l.*, c.name AS campaign_name FROM campaign_ledger l LEFT JOIN campaigns c ON c.id = l.campaign_id
+       WHERE l.account_id = $1 ORDER BY l.created_at DESC LIMIT 8`,
+      [account.id]
+    );
+    const refund = await ctx.db.one<RefundRequestRow>(
+      `SELECT * FROM ad_refund_requests WHERE account_id = $1 AND (status = 'open' OR resolved_at > now() - interval '30 days')
+       ORDER BY created_at DESC LIMIT 1`,
+      [account.id]
+    );
+    const spent = rows.reduce((t, r) => t + Number(r.spent_kobo), 0);
+    const data: AdOverview = {
+      account: toAccountDto(account, role),
+      totals: {
+        balanceNaira: naira(Number(account.balance_kobo)),
+        committedNaira: naira(committed),
+        spentNaira: naira(spent),
+        depositsNaira: naira(Number(money.deposits)),
+        refundedNaira: naira(Number(money.refunds)),
+        active: count('active'),
+        scheduled: count('scheduled', 'paused'),
+        inReview: count('under_review', 'awaiting_payment'),
+        completed: count('completed', 'refunded'),
+        drafts: count('draft', 'rejected'),
+        impressions: delivery.impressions,
+        reach: delivery.reach,
+        clicks: delivery.clicks,
+        ctr: delivery.impressions ? Math.round((delivery.clicks / delivery.impressions) * 10000) / 100 : 0,
+      },
+      daily: daily.map((d) => ({ date: d.day, impressions: d.impressions, clicks: d.clicks, spendNaira: naira(Number(d.spend)) })),
+      campaigns: campaigns.slice(0, 50),
+      recent: recent.map(toLedgerDto),
+      lowBalance: live.length > 0 && Number(account.low_balance_kobo) > 0 && Number(account.balance_kobo) + committed < Number(account.low_balance_kobo),
+      refundRequest: refund ? toRefundRequestDto({ ...refund, account_name: accountName(account) }) : null,
+    };
+    res.json(data);
+  });
+
+  /**
+   * Asks for unused balance back. Money in the balance is not tied to a campaign; budget already
+   * inside a live campaign comes back to the balance when the campaign ends. Finance pays it out.
+   */
+  router.post('/ads/accounts/:id/refund-requests', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const { account } = await accountFor(ctx.db, String(req.params.id), user.id, 'owner');
+    const body = parse(
+      z.object({
+        amountNaira: z.coerce.number().min(100, 'Ask for at least ₦100.').max(100_000_000),
+        reason: z.string().trim().min(5, 'Tell us briefly why.').max(500),
+        bankDetails: z.string().trim().min(10, 'Enter the bank, account number and account name.').max(300),
+      }),
+      req.body
+    );
+    await rateLimit(ctx.db, `ad-refund:${user.id}`, 5, 24 * 60 * 60);
+    const kobo = nairaToKobo(body.amountNaira);
+    if (kobo > Number(account.balance_kobo)) {
+      throw new HttpError(400, `You can ask for up to ₦${naira(Number(account.balance_kobo)).toLocaleString('en-NG')}, the unused balance.`);
+    }
+    const id = makeId('arr');
+    const ref = makeRef('MMS-ADR');
+    try {
+      await ctx.db.query(
+        'INSERT INTO ad_refund_requests (id, request_ref, account_id, user_id, amount_kobo, reason, bank_details) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [id, ref, account.id, user.id, kobo, body.reason, body.bankDetails]
+      );
+    } catch {
+      throw new HttpError(409, 'You already have a refund request open. We will reply to it first.');
+    }
+    const amount = `₦${body.amountNaira.toLocaleString('en-NG')}`;
+    await emailUser(ctx, user.id, (u) => ({ template: 'ad_refund_request', name: u.name, accountName: accountName(account), amount, reference: ref, status: 'received' }));
+    await emailStaff(ctx, 'finance', {
+      kind: 'refund',
+      title: `Ad balance refund: ${amount}`,
+      summary: `${user.name} asked for unused advertising balance back from ${accountName(account)}.`,
+      details: [
+        ['Account', accountName(account)],
+        ['Amount', amount],
+        ['Balance now', `₦${naira(Number(account.balance_kobo)).toLocaleString('en-NG')}`],
+        ['Reason', body.reason],
+        ['Reference', ref],
+      ],
+      link: '/admin?tab=ad-billing',
+    });
+    const row = (await ctx.db.one<RefundRequestRow>('SELECT * FROM ad_refund_requests WHERE id = $1', [id]))!;
+    res.status(201).json({ request: toRefundRequestDto({ ...row, account_name: accountName(account) }) });
+  });
+
+  /** The owner withdraws an open refund request. */
+  router.delete('/ads/refund-requests/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const r = await ctx.db.one<RefundRequestRow>('SELECT * FROM ad_refund_requests WHERE id = $1', [String(req.params.id)]);
+    if (!r) throw new HttpError(404, 'Request not found.');
+    await accountFor(ctx.db, r.account_id, req.authUser!.id, 'owner');
+    const gone = await ctx.db.run("DELETE FROM ad_refund_requests WHERE id = $1 AND status = 'open'", [r.id]);
+    if (!gone) throw new HttpError(409, 'This request has already been answered.');
+    res.json({ ok: true });
+  });
+
+  /**
+   * A rough audience size for targeting choices: distinct readers in the last 30 days who
+   * opened stories in the chosen sections or about the chosen sector topics.
+   */
+  router.get('/ads/audience', requireAuth, async (req: AuthedRequest, res) => {
+    const list = (v: unknown) => (typeof v === 'string' && v ? v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean).slice(0, 10) : []);
+    const categories = list(req.query.categories);
+    const sectors = list(req.query.sectors);
+    const devices = list(req.query.devices).filter((d) => d === 'mobile' || d === 'desktop');
+    const row = (await ctx.db.one<{ readers: number; total: number; mobile: number }>(
+      `WITH base AS (
+         SELECT e.visitor_key, a.category, a.tags FROM content_events e JOIN articles a ON a.id = e.article_id
+         WHERE e.day > CURRENT_DATE - 30 AND e.kind IN ('open', 'qualified_read', 'video_start')
+       )
+       SELECT count(DISTINCT visitor_key) FILTER (WHERE (cardinality($1::text[]) = 0 OR category = ANY($1)) AND (cardinality($2::text[]) = 0 OR tags && $2))::int AS readers,
+         count(DISTINCT visitor_key)::int AS total,
+         (SELECT count(DISTINCT viewer_key) FROM ad_events WHERE created_at > now() - interval '30 days' AND device = 'mobile')::int AS mobile
+       FROM base`,
+      [categories, sectors]
+    ))!;
+    const share = await ctx.db.one<{ mobile: number; all: number }>(
+      "SELECT count(*) FILTER (WHERE device = 'mobile')::int AS mobile, count(*)::int AS all FROM ad_events WHERE created_at > now() - interval '30 days' AND device IS NOT NULL"
+    );
+    // Without device data yet, assume most readers are on phones, as across Nigerian news sites.
+    const mobileShare = share && share.all >= 50 ? share.mobile / share.all : 0.75;
+    const deviceShare = devices.length === 1 ? (devices[0] === 'mobile' ? mobileShare : 1 - mobileShare) : 1;
+    const readers = Math.round(row.readers * deviceShare);
+    res.json({ readers, totalReaders: row.total, lowEstimate: Math.round(readers * 0.8), highEstimate: Math.round(readers * 1.2), mobileShare: Math.round(mobileShare * 100) });
   });
 
   // ------------------------------------------------------------------ payments
@@ -280,14 +586,23 @@ export function createCampaignsRouter(ctx: AppContext): Router {
     const { account } = await accountFor(ctx.db, body.accountId, req.authUser!.id, 'manager');
     if (account.kind !== 'business') throw new HttpError(400, 'Ads run from a business account.');
     if (!['awareness', 'website_visits', 'leads', 'messages'].includes(body.objective)) throw new HttpError(400, 'Choose an ad objective.');
-    if (body.format === 'sponsored_story') throw new HttpError(400, 'Choose an ad format.');
+    if (body.format === 'sponsored_story') {
+      // A business can sponsor any published story, such as coverage of its own work. Readers go to the story.
+      const article = await ctx.db.one<{ status: string }>('SELECT status FROM articles WHERE id = $1', [body.articleId ?? '']);
+      if (!article) throw new HttpError(400, 'Choose the story to promote.');
+      if (article.status !== 'published') throw new HttpError(400, 'Only published stories can be promoted.');
+      return { settings, account };
+    }
     if (!body.headline) throw new HttpError(400, 'Add a headline.');
     if (body.format !== 'profile' && body.format !== 'carousel' && !body.destinationUrl) throw new HttpError(400, 'Add the link readers go to.');
     if (body.format === 'image' && !body.imageUrl) throw new HttpError(400, 'Add the ad image.');
-    if (body.format === 'video' && !body.videoUrl) throw new HttpError(400, 'Add the video link.');
+    if (body.format === 'video' && !body.videoUrl) throw new HttpError(400, 'Upload the video or add a link to it.');
     if (body.format === 'carousel' && body.cards.length < 2) throw new HttpError(400, 'A carousel needs at least 2 cards.');
     return { settings, account };
   };
+
+  const sponsored = (b: CampaignInputBody) => b.format === 'sponsored_story';
+  const storyOf = (b: CampaignInputBody) => (b.kind === 'promotion' || sponsored(b) ? (b.articleId ?? null) : null);
 
   const creativeSnapshot = (b: CampaignInputBody) => ({
     headline: b.headline,
@@ -295,9 +610,9 @@ export function createCampaignsRouter(ctx: AppContext): Router {
     imageUrl: b.imageUrl,
     videoUrl: b.videoUrl,
     ctaLabel: b.ctaLabel,
-    destinationUrl: b.destinationUrl,
+    destinationUrl: sponsored(b) ? null : b.destinationUrl,
     cards: b.cards,
-    articleId: b.articleId ?? null,
+    articleId: storyOf(b),
   });
 
   router.get('/ads/campaigns', requireAuth, async (req: AuthedRequest, res) => {
@@ -322,8 +637,8 @@ export function createCampaignsRouter(ctx: AppContext): Router {
       await q.query(
         `INSERT INTO campaigns (id, campaign_ref, account_id, created_by, kind, name, objective, format, article_id, placements,
            target_categories, target_countries, budget_kobo, daily_cap_kobo, cpm_kobo, frequency_cap, starts_at, ends_at,
-           headline, body, image_url, video_url, cta_label, destination_url, cards, utm)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25::jsonb, $26::jsonb)`,
+           headline, body, image_url, video_url, cta_label, destination_url, cards, utm, target_devices, target_sectors)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25::jsonb, $26::jsonb, $27, $28)`,
         [
           id,
           makeRef('CMP'),
@@ -333,7 +648,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
           body.name,
           body.objective,
           body.format,
-          body.kind === 'promotion' ? body.articleId : null,
+          storyOf(body),
           body.placements,
           body.targetCategories,
           body.targetCountries,
@@ -348,9 +663,11 @@ export function createCampaignsRouter(ctx: AppContext): Router {
           body.imageUrl,
           body.videoUrl,
           body.ctaLabel || 'Learn more',
-          body.destinationUrl,
+          sponsored(body) ? null : body.destinationUrl,
           JSON.stringify(body.cards),
           JSON.stringify(body.utm),
+          body.targetDevices,
+          body.targetSectors,
         ]
       );
       await q.query('INSERT INTO campaign_creative_versions (id, campaign_id, version, snapshot, created_by) VALUES ($1, $2, 1, $3::jsonb, $4)', [
@@ -371,9 +688,10 @@ export function createCampaignsRouter(ctx: AppContext): Router {
   });
 
   const campaignReport = async (id: string): Promise<CampaignReport> => {
-    const daily = await ctx.db.query<{ day: string; impressions: number; clicks: number; spend: number | string }>(
+    const daily = await ctx.db.query<{ day: string; impressions: number; clicks: number; spend: number | string; reach: number }>(
       `SELECT d::date::text AS day,
          count(e.id) FILTER (WHERE e.event_type = 'impression' AND e.valid)::int AS impressions,
+         count(DISTINCT e.viewer_key) FILTER (WHERE e.event_type = 'impression' AND e.valid)::int AS reach,
          count(e.id) FILTER (WHERE e.event_type = 'click' AND e.valid)::int AS clicks,
          COALESCE(SUM(e.cost_kobo) FILTER (WHERE e.valid), 0)::bigint AS spend
        FROM generate_series(CURRENT_DATE - 13, CURRENT_DATE, interval '1 day') d
@@ -386,6 +704,12 @@ export function createCampaignsRouter(ctx: AppContext): Router {
        FROM ad_events WHERE campaign_id = $1 AND valid GROUP BY placement ORDER BY impressions DESC`,
       [id]
     );
+    const devices = await ctx.db.query<{ device: string; impressions: number; clicks: number }>(
+      `SELECT COALESCE(device, 'unknown') AS device, count(*) FILTER (WHERE event_type = 'impression')::int AS impressions,
+         count(*) FILTER (WHERE event_type = 'click')::int AS clicks
+       FROM ad_events WHERE campaign_id = $1 AND valid GROUP BY 1 ORDER BY impressions DESC`,
+      [id]
+    );
     const invalid = await ctx.db.query<{ reason: string; count: number }>(
       'SELECT invalid_reason AS reason, count(*)::int AS count FROM ad_events WHERE campaign_id = $1 AND NOT valid GROUP BY invalid_reason ORDER BY count DESC',
       [id]
@@ -395,8 +719,9 @@ export function createCampaignsRouter(ctx: AppContext): Router {
       [id]
     );
     return {
-      daily: daily.map((d) => ({ date: d.day, impressions: d.impressions, clicks: d.clicks, spendNaira: naira(Number(d.spend)) })),
+      daily: daily.map((d) => ({ date: d.day, impressions: d.impressions, clicks: d.clicks, spendNaira: naira(Number(d.spend)), reach: d.reach })),
       placements,
+      devices,
       invalid,
       versions: versions.map((v) => ({ version: v.version, createdAt: v.created_at, headline: v.headline ?? '' })),
     };
@@ -431,13 +756,13 @@ export function createCampaignsRouter(ctx: AppContext): Router {
            target_countries = $7, budget_kobo = $8, daily_cap_kobo = $9, starts_at = $10, ends_at = $11, headline = $12, body = $13,
            image_url = $14, video_url = $15, cta_label = $16, destination_url = $17, cards = $18::jsonb, utm = $19::jsonb,
            status = $20, creative_version = creative_version + $21, review_note = CASE WHEN $20 = 'draft' THEN NULL ELSE review_note END,
-           updated_at = now()
+           target_devices = $23, target_sectors = $24, updated_at = now()
          WHERE id = $22`,
         [
           body.name,
           body.objective,
           body.format,
-          c.kind === 'promotion' ? body.articleId : null,
+          storyOf(body),
           body.placements,
           body.targetCategories,
           body.targetCountries,
@@ -450,12 +775,14 @@ export function createCampaignsRouter(ctx: AppContext): Router {
           body.imageUrl,
           body.videoUrl,
           body.ctaLabel || 'Learn more',
-          body.destinationUrl,
+          sponsored(body) ? null : body.destinationUrl,
           JSON.stringify(body.cards),
           JSON.stringify(body.utm),
           nextStatus,
           changedCreative ? 1 : 0,
           c.id,
+          body.targetDevices,
+          body.targetSectors,
         ]
       );
       if (changedCreative) {
@@ -540,9 +867,11 @@ export function createCampaignsRouter(ctx: AppContext): Router {
     const id = makeId('cmp');
     await ctx.db.query(
       `INSERT INTO campaigns (id, campaign_ref, account_id, created_by, kind, name, objective, format, article_id, placements, target_categories,
-         target_countries, budget_kobo, daily_cap_kobo, cpm_kobo, frequency_cap, headline, body, image_url, video_url, cta_label, destination_url, cards, utm)
+         target_countries, budget_kobo, daily_cap_kobo, cpm_kobo, frequency_cap, headline, body, image_url, video_url, cta_label, destination_url, cards, utm,
+         target_devices, target_sectors)
        SELECT $1, $2, account_id, $3, kind, left(name || ' (copy)', 120), objective, format, article_id, placements, target_categories,
-         target_countries, budget_kobo, daily_cap_kobo, $4, frequency_cap, headline, body, image_url, video_url, cta_label, destination_url, cards, utm
+         target_countries, budget_kobo, daily_cap_kobo, $4, frequency_cap, headline, body, image_url, video_url, cta_label, destination_url, cards, utm,
+         target_devices, target_sectors
        FROM campaigns WHERE id = $5`,
       [id, makeRef('CMP'), req.authUser!.id, priceFor(await getSettings(ctx.db), c.kind), c.id]
     );
@@ -563,6 +892,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
         kind: z.enum(['promotion', 'ad']).optional(),
         category: z.enum(ARTICLE_CATEGORIES as [string, ...string[]]).optional(),
         articleId: z.string().max(80).optional(),
+        tag: z.string().trim().toLowerCase().max(40).optional(),
       }),
       req.query
     );
@@ -573,11 +903,19 @@ export function createCampaignsRouter(ctx: AppContext): Router {
     }
     const key = visitorKey(req, ctx.config.ipHashSalt);
     const country = typeof req.headers['x-vercel-ip-country'] === 'string' ? req.headers['x-vercel-ip-country'] : null;
+    // The page's sector topics: the story's tags, or the tag a feed is filtered by.
+    const tags = q.articleId
+      ? ((await ctx.db.one<{ tags: string[] }>('SELECT tags FROM articles WHERE id = $1', [q.articleId]))?.tags ?? [])
+      : q.tag
+        ? [q.tag]
+        : [];
     const c = await pickCampaign(ctx.db, {
       placement: q.placement,
       kind: q.kind,
       category: q.category as ArticleCategory | undefined,
       country,
+      device: deviceOf(req.header('user-agent')),
+      tags,
       viewerKey: key,
       viewerUserId: req.authUser?.id ?? null,
       excludeArticleId: q.articleId,
@@ -604,7 +942,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
       token,
       campaignId: c.id,
       kind: c.kind,
-      label: c.kind === 'promotion' ? 'Sponsored' : 'Advertisement',
+      label: c.kind === 'promotion' || c.format === 'sponsored_story' ? 'Sponsored' : 'Advertisement',
       format: c.format,
       headline: c.headline || article?.title || '',
       body: c.body || article?.subtitle || '',
@@ -620,10 +958,16 @@ export function createCampaignsRouter(ctx: AppContext): Router {
   });
 
   router.post('/ads/impression', async (req: AuthedRequest, res) => {
-    const { token } = parse(z.object({ token: z.string().min(20).max(1000) }), req.body);
+    const { token, automated } = parse(z.object({ token: z.string().min(20).max(1000), automated: z.boolean().optional() }), req.body);
     const key = visitorKey(req, ctx.config.ipHashSalt);
     await rateLimit(ctx.db, `ad-imp:${key}`, 300, 60 * 60);
-    const outcome = await recordImpression(ctx, token, { key, userId: req.authUser?.id ?? null, bot: isBot(req) });
+    const outcome = await recordImpression(ctx, token, {
+      key,
+      userId: req.authUser?.id ?? null,
+      bot: isBot(req),
+      automation: automated === true,
+      device: deviceOf(req.header('user-agent')),
+    });
     res.json(outcome);
   });
 
@@ -633,7 +977,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
     const { destination } = await recordClick(
       ctx,
       token,
-      { key: visitorKey(req, ctx.config.ipHashSalt), bot: isBot(req) },
+      { key: visitorKey(req, ctx.config.ipHashSalt), bot: isBot(req), device: deviceOf(req.header('user-agent')) },
       Number.isInteger(card) && card! >= 0 && card! < 6 ? card : null
     );
     res.setHeader('Cache-Control', 'no-store');

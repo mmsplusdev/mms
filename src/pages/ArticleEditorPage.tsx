@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AiEditorPanel } from '../components/AiEditorPanel.tsx';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowDown, ArrowUp, Check, CheckCircle2, ChevronLeft, Circle, ExternalLink, FileText, FileUp, Film, Image as ImageIcon, Lock, Newspaper, Trash2, Unlock, X } from 'lucide-react';
 import { CoverArt } from '../components/art/CoverArt.tsx';
@@ -500,7 +501,34 @@ export function ArticleEditorPage() {
           {/* Settings */}
           <aside className="space-y-4 min-w-0">
             <SubmissionTracker status={status} />
-            <WhatHappensNext />
+            <WhatHappensNext premium={Boolean(user?.premium?.active)} />
+            <AiEditorPanel
+              story={{
+                articleId: existing?.id ?? null,
+                title: form.title,
+                subtitle: form.subtitle,
+                summary: form.summary,
+                previewContent: form.previewContent,
+                fullContent: form.fullContent,
+                category: form.category,
+                contentType: form.contentType,
+                sourceReferences: form.sourceReferences,
+                tags: form.tags,
+              }}
+              onApplySummary={(t) => set('summary', t)}
+              onApplyHeadline={(h) => set('title', h)}
+              onApplyLineEdit={(original, suggestion) => {
+                // Replace the first exact match, in the opening first, then the rest.
+                for (const key of ['previewContent', 'fullContent'] as const) {
+                  const at = form[key].indexOf(original);
+                  if (at >= 0) {
+                    set(key, form[key].slice(0, at) + suggestion + form[key].slice(at + original.length));
+                    return true;
+                  }
+                }
+                return false;
+              }}
+            />
             <Card className="p-5">
               <fieldset>
                 <legend className="text-[13px] font-medium text-ink-2 mb-2.5">Story type</legend>
@@ -1076,11 +1104,13 @@ function SubmissionTracker({ status }: { status: ArticleStatus }) {
 }
 
 /** Section 7: what happens after the writer presses Submit. */
-function WhatHappensNext() {
+function WhatHappensNext({ premium }: { premium: boolean }) {
   const steps = [
     'MMS receives your story.',
     'The editor receives an email notification.',
-    'An automated quality check looks at length, summary and originality.',
+    premium
+      ? 'An automated quality check and an AI assessment (Premium) look at length, summary, clarity and originality.'
+      : 'An automated quality check looks at length, summary and originality.',
     'The editor reviews the manuscript.',
     'You receive an approval or revision notification.',
     'Approved stories proceed to publication.',

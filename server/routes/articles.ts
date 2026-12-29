@@ -306,8 +306,10 @@ export function createArticlesRouter(ctx: AppContext): Router {
       website_url: string | null;
       social_links: unknown;
       expertise: string[] | null;
+      verified: boolean;
     }>(
       `SELECT id, name, bio, role, avatar_url, created_at, pen_name, headline, location, website_url, social_links, expertise,
+         COALESCE(premium_until > now(), false) AS verified,
          (SELECT count(*)::int FROM follows WHERE creator_id = users.id) AS followers,
          EXISTS (SELECT 1 FROM follows WHERE creator_id = users.id AND follower_id = $2) AS following
        FROM users WHERE id = $1 AND role IN ('creator', 'publisher', 'admin') AND status = 'active'`,
@@ -335,6 +337,7 @@ export function createArticlesRouter(ctx: AppContext): Router {
       websiteUrl: author.website_url,
       socialLinks: readSocialLinks(author.social_links),
       expertise: author.expertise ?? [],
+      verified: Boolean(author.verified),
     };
     res.json({ author: profile, articles });
   });

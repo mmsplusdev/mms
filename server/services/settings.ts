@@ -35,6 +35,15 @@ export interface Settings {
   socialLinks: SocialLinks;
   /** Postal line at the bottom of every email. */
   emailFooterAddress: string;
+  /** Premium (verified badge and AI Editor): price per month and the months a purchase may cover. */
+  premiumPriceKobo: number;
+  premiumPriceUsdCents: number;
+  premiumMinMonths: number;
+  premiumMaxMonths: number;
+  /** Paystack charges in USD only when the merchant account has USD switched on. */
+  premiumUsdEnabled: boolean;
+  /** AI Editor reviews one Premium member may run per day. */
+  aiDailyLimit: number;
 }
 
 export const SOCIAL_KEYS = ['x', 'linkedin', 'facebook', 'instagram', 'youtube', 'whatsapp'] as const;
@@ -85,6 +94,12 @@ export async function getSettings(q: Queryable): Promise<Settings> {
     maxDocumentMb: num(map.get('max_document_mb'), 25),
     socialLinks: readSocial(map.get('social_links')),
     emailFooterAddress: map.get('email_footer_address') ?? 'Lagos, Nigeria',
+    premiumPriceKobo: num(map.get('premium_price_kobo'), 200000),
+    premiumPriceUsdCents: num(map.get('premium_price_usd_cents'), 200),
+    premiumMinMonths: num(map.get('premium_min_months'), 3),
+    premiumMaxMonths: num(map.get('premium_max_months'), 24),
+    premiumUsdEnabled: map.get('premium_usd_enabled') === 'true',
+    aiDailyLimit: num(map.get('ai_daily_limit'), 20),
   };
 }
 

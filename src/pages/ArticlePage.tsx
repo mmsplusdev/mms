@@ -6,6 +6,7 @@ import { FollowButton, RatingWidget, ReportLink, SponsoredSlot, StarsInline } fr
 import { ShareMenu } from '../components/story/ShareMenu.tsx';
 import { StoryAttachment, StoryGallery, StoryVideo } from '../components/story/StoryMedia.tsx';
 import { Markdown } from '../components/Markdown.tsx';
+import { VerifiedBadge } from '../components/VerifiedBadge.tsx';
 import { Alert, Avatar, Badge, Button, buttonClass, EmptyState, errorMessage, Page, Skeleton, statusTone, Textarea } from '../components/ui.tsx';
 import { api, ApiError } from '../lib/api.ts';
 import { getCategoryTheme } from '../lib/categoryTheme.ts';
@@ -178,6 +179,7 @@ export function ArticlePage() {
                 <Link to={`/authors/${article.authorId}`} className="text-[15px] font-semibold text-ink hover:underline underline-offset-2">
                   {article.authorName}
                 </Link>
+                {article.authorVerified && <VerifiedBadge className="ml-1" />}
                 <div className="text-[13px] text-ink-3 flex flex-wrap items-center gap-x-1.5">
                   <span>
                     {date(article.publishedAt)} · {article.readTimeMinutes} min read
@@ -427,7 +429,10 @@ function AuthorCard({ article, onFollow }: { article: ArticleDetail; onFollow: (
       <Avatar name={article.authorName} size={52} />
       <div className="min-w-0 flex-1">
         <div className="eyebrow text-ink-3">Written by</div>
-        <div className="mt-1 font-serif text-[21px] leading-tight text-ink">{article.authorName}</div>
+        <div className="mt-1 font-serif text-[21px] leading-tight text-ink">
+          {article.authorName}
+          {article.authorVerified && <VerifiedBadge size="md" className="ml-1.5" />}
+        </div>
         <div className="mt-0.5 text-[13px] text-ink-3">
           {article.author.followers.toLocaleString('en-NG')} {article.author.followers === 1 ? 'follower' : 'followers'}
         </div>

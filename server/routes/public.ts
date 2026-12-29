@@ -7,6 +7,8 @@ import { HttpError, naira } from '../http.ts';
 import { checkPaystackKeys } from '../services/paystack.ts';
 import { getSettings } from '../services/settings.ts';
 import { privateStoreMode } from '../services/media.ts';
+import { aiAvailable } from '../services/ai.ts';
+import { premiumPlan } from '../services/premium.ts';
 
 export interface PackageRow {
   id: string;
@@ -73,6 +75,8 @@ export function createPublicRouter(ctx: AppContext): Router {
       paystackPublicKey: ctx.paystack.configured ? checkPaystackKeys(ctx.config.paystackSecretKey, ctx.config.paystackPublicKey).publicKey : null,
       paymentsTestMode: ctx.paystack.configured && checkPaystackKeys(ctx.config.paystackSecretKey, ctx.config.paystackPublicKey).mode === 'test',
       uploadsEnabled: Boolean(ctx.config.blobToken),
+      premiumPlan: premiumPlan(s),
+      aiEditorAvailable: await aiAvailable(ctx),
     });
   });
 

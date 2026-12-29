@@ -5,6 +5,10 @@ import {
   BadgeCheck,
   BarChart3,
   Clapperboard,
+  ArrowLeftRight,
+  Sparkles,
+  Tags,
+  TrendingUp,
   Flag,
   HardDrive,
   LifeBuoy,
@@ -35,7 +39,9 @@ import { naira, timeAgo } from '../../lib/format.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useDocumentTitle } from '../../lib/useDocumentTitle.ts';
 import type { AdminOverviewData, Permission } from '../../types/mms.ts';
-import { AdBillingTab, AdvertisersTab, AppealsTab, CampaignReviewTab, ContentReportsTab, MediaTab, PrivacyTab, SupportTab } from './AdminOps.tsx';
+import { AdBillingTab, AppealsTab, CampaignReviewTab, ContentReportsTab, MediaTab, PrivacyTab, SupportTab } from './AdminOps.tsx';
+import { AdAnalyticsTab, AdCategoriesTab, AdTransactionsTab, AdvertisersTab } from './AdminAds.tsx';
+import { AiPremiumTab } from './AdminAi.tsx';
 import { CommentsTab, PayoutsTab, RefundsTab, ReviewTab } from './AdminQueues.tsx';
 import { FraudTab, PaymentsTab, UsersTab } from './AdminPeople.tsx';
 import { AuditTab, ReportsTab } from './AdminReports.tsx';
@@ -52,6 +58,10 @@ type Tab =
   | 'promotions'
   | 'ads'
   | 'advertisers'
+  | 'ad-analytics'
+  | 'ad-transactions'
+  | 'ad-categories'
+  | 'ai'
   | 'payouts'
   | 'refunds'
   | 'payments'
@@ -186,11 +196,33 @@ export function AdminPage() {
             blurb: 'Check businesses before their ads can run.',
           },
           {
+            id: 'ad-analytics',
+            label: 'Ad analytics',
+            icon: TrendingUp,
+            needs: ['moderation', 'finance'],
+            blurb: 'Valid and filtered impressions, reach, clicks and revenue across the network.',
+          },
+          {
+            id: 'ad-transactions',
+            label: 'Ad transactions',
+            icon: ArrowLeftRight,
+            needs: ['finance'],
+            blurb: 'Every advertising payment, with receipts and failures.',
+          },
+          {
             id: 'ad-billing',
             label: 'Ad billing',
             icon: WalletCards,
             needs: ['finance'],
-            blurb: 'Campaign revenue, balances owed, adjustments and refunds.',
+            count: k?.adRefundRequests,
+            blurb: 'Campaign revenue, balances owed, refund requests and adjustments.',
+          },
+          {
+            id: 'ad-categories',
+            label: 'Business categories',
+            icon: Tags,
+            needs: ['moderation'],
+            blurb: 'The categories businesses choose from when they sign up.',
           },
         ],
       },
@@ -274,6 +306,13 @@ export function AdminPage() {
             icon: SlidersHorizontal,
             needs: ['admin'],
             blurb: 'Credit prices, packages, payouts, advertising rates and limits.',
+          },
+          {
+            id: 'ai',
+            label: 'AI & Premium',
+            icon: Sparkles,
+            needs: ['admin'],
+            blurb: 'The AI provider and keys, the AI Editor, Premium price and members.',
           },
           {
             id: 'emails',
@@ -418,6 +457,14 @@ export function AdminPage() {
             <AdvertisersTab onChange={reload} />
           ) : tab === 'ad-billing' ? (
             <AdBillingTab />
+          ) : tab === 'ad-analytics' ? (
+            <AdAnalyticsTab />
+          ) : tab === 'ad-transactions' ? (
+            <AdTransactionsTab />
+          ) : tab === 'ad-categories' ? (
+            <AdCategoriesTab />
+          ) : tab === 'ai' ? (
+            <AiPremiumTab />
           ) : tab === 'support' ? (
             <SupportTab onChange={reload} />
           ) : tab === 'privacy' ? (

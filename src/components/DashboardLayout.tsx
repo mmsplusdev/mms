@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import {
+  BadgeCheck,
   BarChart3,
   Bell,
   Bookmark,
@@ -22,6 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Avatar, buttonClass, InDashboard } from './ui.tsx';
+import { VerifiedBadge } from './VerifiedBadge.tsx';
 import { profileProgress } from '../lib/profile.ts';
 import { isPublisherRole, useSession } from '../lib/session.tsx';
 import { getAccountRoleDisplay } from '../lib/walletEngine.ts';
@@ -80,6 +82,7 @@ export function DashboardLayout() {
     title: 'Account',
     items: [
       { to: '/account/profile', label: 'My profile', icon: UserRound, active: exact('/account/profile') },
+      { to: '/premium', label: user.premium?.active ? 'Premium' : 'Get verified', icon: BadgeCheck, active: exact('/premium') },
       { to: '/notifications', label: 'Notifications', icon: Bell, active: exact('/notifications') },
       { to: '/account', label: 'Settings', icon: Settings, active: exact('/account') },
       ...(!writer ? [{ to: '/ads', label: 'Advertise', icon: Megaphone, active: (p: string) => p.startsWith('/ads') }] : []),
@@ -103,7 +106,10 @@ export function DashboardLayout() {
             <div className="flex items-center gap-3">
               {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="w-11 h-11 rounded-full object-cover ring-1 ring-line" /> : <Avatar name={user.name} size={44} />}
               <div className="min-w-0">
-                <div className="text-[14.5px] font-semibold text-ink truncate">{shownName}</div>
+                <div className="text-[14.5px] font-semibold text-ink truncate">
+                  {shownName}
+                  {user.premium?.active && <VerifiedBadge size="xs" className="ml-1" />}
+                </div>
                 <div className="text-[12px] text-ink-3">{role.shortLabel} account</div>
               </div>
             </div>

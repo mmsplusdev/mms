@@ -96,6 +96,8 @@ export interface AuthUser {
   sessionVersion: number;
   staffRoles: StaffRole[];
   permissions: Permission[];
+  /** Premium (verified badge and AI Editor) is active. */
+  premium: boolean;
 }
 
 export interface AuthedRequest extends Request {
@@ -119,8 +121,9 @@ export function attachUser(ctx: AppContext) {
           email_verified_at: string | null;
           session_version: number;
           staff_roles: StaffRole[];
+          premium: boolean;
         }>(
-          `SELECT id, name, pen_name, email, role, status, email_verified_at, session_version,
+          `SELECT id, name, pen_name, email, role, status, email_verified_at, session_version, COALESCE(premium_until > now(), false) AS premium,
              ARRAY(SELECT r.role FROM user_roles r WHERE r.user_id = users.id ORDER BY r.role) AS staff_roles
            FROM users WHERE id = $1`,
           [payload.userId]
@@ -138,6 +141,7 @@ export function attachUser(ctx: AppContext) {
             staffRoles: row.staff_roles ?? [],
             // Suspended accounts keep no staff powers.
             permissions: row.status === 'active' ? permissionsFor(row.role, row.staff_roles ?? []) : [],
+            premium: Boolean(row.premium),
           };
         }
       }

@@ -9,6 +9,7 @@ import type { AppContext } from '../context.ts';
 import { HttpError, makeId, naira, parse } from '../http.ts';
 import { getCreatorBalance, requestWithdrawal, toWithdrawalDto, WITHDRAWAL_SELECT } from '../services/payouts.ts';
 import { rateLimit } from '../services/guards.ts';
+import { aiAvailable, assessSubmission } from '../services/ai.ts';
 import { announceStory, emailStaff, emailUser } from '../services/mailer.ts';
 import { creditCost, getSettings } from '../services/settings.ts';
 import type { ArticleRow } from '../services/wallet.ts';
@@ -134,6 +135,16 @@ export function createCreatorRouter(ctx: AppContext): Router {
     } catch (err) {
       console.error('Quality check failed', err);
     }
+  };
+
+  /**
+   * Premium writers' submissions also get the AI Editor's first assessment for the editors. It runs
+   * after the response, so submitting stays quick, and a failure only means the editors read it unaided.
+   */
+  const queueAiAssessment = async (user: NonNullable<AuthedRequest['authUser']>, articleId: string) => {
+    if (!user.premium || !(await aiAvailable(ctx))) return;
+    await ctx.db.query('UPDATE articles SET ai_assessment = NULL WHERE id = $1', [articleId]);
+    ctx.background(assessSubmission(ctx, articleId, null));
   };
 
   router.get('/creator/dashboard', publishers, async (req: AuthedRequest, res) => {
@@ -408,6 +419,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
         body.fullContent, body.coverImageUrl || null, status, ...mediaColumns(body)]
     );
     if (body.action === 'submit') await checkQuality(id, body);
+    if (status === 'pending_review') await queueAiAssessment(user, id);
     if (status === 'published') await publishMedia(ctx.db, id);
     if (body.action === 'submit') await afterSubmit(user, id, body.title, body.category, status, true);
     res.status(201).json({ articleId: id, slug, status });
@@ -454,6 +466,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
         body.coverImageUrl || null, status, existing.id, ...mediaColumns(body)]
     );
     if (toEditors) await checkQuality(existing.id, body);
+    if (toEditors && status === 'pending_review') await queueAiAssessment(user, existing.id);
     if (status === 'published') await publishMedia(ctx.db, existing.id);
     // Only a real change of state emails anyone; saving a story already in the queue stays quiet.
     if (action === 'submit' && status !== existing.status) {

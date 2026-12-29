@@ -6,7 +6,8 @@ import { pruneRateLimits } from '../services/guards.ts';
 import { expireStalePayments } from '../services/payments.ts';
 import { emailStaff } from '../services/mailer.ts';
 import { runThursdayPayouts } from '../services/payouts.ts';
-import { syncCampaigns } from '../services/campaigns.ts';
+import { alertLowBalances, syncCampaigns } from '../services/campaigns.ts';
+import { sendPremiumReminders } from '../services/premium.ts';
 import { expirePromoCredits, remindExpiringPromoCredits } from '../services/wallet.ts';
 
 /**
@@ -72,6 +73,8 @@ export function createCronRouter(ctx: AppContext): Router {
     const promoExpiry = await expirePromoCredits(ctx.db);
     const promoReminders = await remindExpiringPromoCredits(ctx);
     const campaigns = await syncCampaigns(ctx.db, true, ctx);
+    const lowBalanceAlerts = await alertLowBalances(ctx);
+    const premiumReminders = await sendPremiumReminders(ctx);
     // Retention (see the Privacy Notice): measurement keeps its counts but loses the link to the visitor after 25 months;
     // resolved support conversations go after two years.
     const anonymisedEvents =
@@ -80,7 +83,20 @@ export function createCronRouter(ctx: AppContext): Router {
       )) +
       (await ctx.db.run("UPDATE ad_events SET viewer_key = 'anon:' || id WHERE day < CURRENT_DATE - interval '25 months' AND viewer_key NOT LIKE 'anon:%'"));
     const prunedTickets = await ctx.db.run("DELETE FROM support_tickets WHERE status = 'resolved' AND updated_at < now() - interval '2 years'");
-    const result = { expiredPayments, prunedRateLimits, prunedTokens, prunedWebhooks, expiredCampaignPayments, promoExpiry, promoReminders, campaigns, anonymisedEvents, prunedTickets };
+    const result = {
+      expiredPayments,
+      prunedRateLimits,
+      prunedTokens,
+      prunedWebhooks,
+      expiredCampaignPayments,
+      promoExpiry,
+      promoReminders,
+      campaigns,
+      lowBalanceAlerts,
+      premiumReminders,
+      anonymisedEvents,
+      prunedTickets,
+    };
     console.info('[cron] maintenance', result);
     res.json({ ok: true, ...result });
   });

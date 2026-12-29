@@ -92,7 +92,17 @@ export type EmailTemplate =
   | { template: 'ad_topup_receipt'; name: string; accountName: string; amount: string; reference: string; balance?: string; date?: string; promotion?: boolean }
   | { template: 'ad_account_credit'; name: string; accountName: string; amount: string; kind: 'refund' | 'adjustment'; note: string }
   | { template: 'ad_account_invite'; name: string; accountName: string; inviter: string; role?: 'manager' | 'viewer' }
-  | { template: 'advertiser_verification'; name: string; accountName: string; approved: boolean; suspended?: boolean; note?: string | null }
+  | {
+      template: 'advertiser_verification';
+      name: string;
+      accountName: string;
+      approved: boolean;
+      suspended?: boolean;
+      note?: string | null;
+      /** What to fix, in plain words, when verification did not go through. */
+      reasons?: string[];
+      reinstated?: boolean;
+    }
   | { template: 'campaign_submitted'; name: string; campaign: string; link: string }
   | { template: 'campaign_decision'; name: string; campaign: string; approved: boolean; note?: string | null; link: string }
   | {
@@ -108,6 +118,11 @@ export type EmailTemplate =
       returned?: string | null;
       link: string;
     }
+  | { template: 'ad_refund_request'; name: string; accountName: string; amount: string; reference: string; status: 'received' | 'declined'; note?: string | null }
+  | { template: 'ad_low_balance'; name: string; accountName: string; balance: string; threshold: string; live: number }
+  // Premium
+  | { template: 'premium_receipt'; name: string; months: number; amount: string; reference: string; until: string; date?: string; complimentary?: boolean }
+  | { template: 'premium_reminder'; name: string; kind: 'expiring' | 'expired'; until: string }
   // Staff
   | {
       template: 'staff_alert';
@@ -821,17 +836,25 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
           ],
         });
       return spec('account', {
-        subject: m.approved ? `${m.accountName} is verified on MMS PLUS` : `Verification update for ${m.accountName}`,
-        preheader: m.approved ? 'Your campaigns can now run.' : 'We need a few more details.',
+        subject: m.reinstated
+          ? `${m.accountName} can advertise again`
+          : m.approved
+            ? `${m.accountName} is verified on MMS PLUS`
+            : `Verification update for ${m.accountName}`,
+        preheader: m.approved ? 'Your campaigns can now run.' : 'A few details to fix, then send it back to us.',
         icon: m.approved ? 'badge-check' : 'triangle-alert',
         eyebrow: 'Advertiser verification',
-        title: m.approved ? 'You’re verified' : 'We couldn’t verify your business yet',
-        intro: m.approved
-          ? `Hi ${first(m.name)}, **${m.accountName}** is now a verified advertiser. Campaigns you submit go straight to review, and readers see your business name on every ad.`
-          : `Hi ${first(m.name)}, we reviewed **${m.accountName}** and need more information before we can verify it.`,
+        title: m.reinstated ? 'Your ad account is active again' : m.approved ? 'You’re verified' : 'We couldn’t verify your business yet',
+        intro: m.reinstated
+          ? `Hi ${first(m.name)}, the suspension on **${m.accountName}** has been lifted. You can submit campaigns again.`
+          : m.approved
+            ? `Hi ${first(m.name)}, **${m.accountName}** is now a verified advertiser. Campaigns you submit go straight to review, and readers see your business name on every ad.`
+            : `Hi ${first(m.name)}, we reviewed **${m.accountName}** and need a few changes before we can verify it.`,
         blocks: [
+          ...(m.reasons?.length ? ([{ type: 'p', text: '**What to fix**' }, { type: 'list', items: m.reasons }] as Block[]) : []),
           ...(m.note ? ([{ type: 'quote', text: m.note, by: 'MMS PLUS ad review' }] as Block[]) : []),
-          { type: 'button', label: m.approved ? 'Create a campaign' : 'Update your details', href: m.approved ? '/ads/new' : '/ads' },
+          ...(!m.approved ? ([{ type: 'p', text: 'Update the details in Ads Manager and send them back. We usually reply within one working day.' }] as Block[]) : []),
+          { type: 'button', label: m.approved ? 'Create a campaign' : 'Update and resubmit', href: m.approved ? '/ads/new' : '/ads' },
         ],
       });
 
@@ -896,6 +919,86 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
         ],
       });
     }
+
+    case 'ad_refund_request':
+      return spec('transactional', {
+        subject: m.status === 'received' ? `Refund request received: ${m.amount}` : `Refund request declined: ${m.amount}`,
+        preheader: m.status === 'received' ? `Reference ${m.reference}. Our finance team will be in touch.` : 'Our finance team left a note.',
+        icon: m.status === 'received' ? 'undo-2' : 'triangle-alert',
+        eyebrow: 'Ad account',
+        title: m.status === 'received' ? 'We have your refund request' : 'We could not refund this request',
+        intro:
+          m.status === 'received'
+            ? `Hi ${first(m.name)}, we received your request to refund **${m.amount}** of unused balance from **${m.accountName}**. Finance pays refunds to the bank account you gave, usually within five working days, and emails you the transfer reference.`
+            : `Hi ${first(m.name)}, our finance team could not refund **${m.amount}** from **${m.accountName}**. The money is still on your ad balance.`,
+        blocks: [
+          ...(m.note ? ([{ type: 'quote', text: m.note, by: 'MMS PLUS finance' }] as Block[]) : []),
+          { type: 'details', rows: [['Request', m.reference], ['Ad account', m.accountName]], total: ['Amount', m.amount] },
+          { type: 'button', label: 'Open billing', href: '/ads?tab=billing', secondary: true },
+        ],
+      });
+
+    case 'ad_low_balance':
+      return spec('campaigns', {
+        subject: `Low ad balance: ${m.balance} left on ${m.accountName}`,
+        preheader: 'Top up so your next campaigns are ready to run.',
+        icon: 'wallet',
+        eyebrow: 'Ad balance',
+        title: 'Your ad balance is running low',
+        intro: `Hi ${first(m.name)}, **${m.accountName}** has **${m.balance}** left, below the ${m.threshold} alert you set.${m.live ? ` ${m.live === 1 ? 'One campaign is' : `${m.live} campaigns are`} still running on budget already paid for.` : ''} Top up so your next campaign can start straight away.`,
+        blocks: [
+          { type: 'button', label: 'Top up the balance', href: '/ads?tab=billing' },
+          { type: 'small', text: 'Change the alert amount, or switch it off, under Billing in Ads Manager.' },
+        ],
+      });
+
+    case 'premium_receipt':
+      return spec('transactional', {
+        subject: m.complimentary ? `Premium added to your account until ${m.until}` : `Receipt: MMS PLUS Premium, ${plural(m.months, 'month')}`,
+        preheader: `Verified badge and AI Editor until ${m.until}.`,
+        icon: 'badge-check',
+        eyebrow: m.complimentary ? 'MMS PLUS Premium' : 'Premium receipt',
+        title: 'Premium is on',
+        intro: m.complimentary
+          ? `Hi ${first(m.name)}, the MMS PLUS team added **${plural(m.months, 'month')}** of Premium to your account. Your verified badge and the AI Editor are active until **${m.until}**.`
+          : `Thank you, ${first(m.name)}. Your verified badge and the AI Editor are active until **${m.until}**.`,
+        blocks: [
+          {
+            type: 'details',
+            title: 'Receipt',
+            rows: [
+              ['Plan', `Premium, ${plural(m.months, 'month')}`],
+              ['Active until', m.until],
+              ['Reference', m.reference],
+              ...(m.date ? ([['Date', m.date]] as Array<[string, string]>) : []),
+            ],
+            total: ['Amount paid', m.amount],
+          },
+          {
+            type: 'steps',
+            items: [
+              { title: 'Your verified badge', text: 'Shows next to your name on your stories and author page.' },
+              { title: 'The AI Editor', text: 'Open any story in your studio and choose Review with AI Editor for line edits, headline ideas and a summary.' },
+              { title: 'A first AI assessment', text: 'Stories you submit get an AI quality assessment for the editors, alongside their own review.' },
+            ],
+          },
+          { type: 'button', label: 'Open your studio', href: '/studio' },
+        ],
+      });
+
+    case 'premium_reminder':
+      return spec('account', {
+        subject: m.kind === 'expiring' ? `Your Premium ends on ${m.until}` : 'Your MMS PLUS Premium has ended',
+        preheader: m.kind === 'expiring' ? 'Renew to keep your verified badge and the AI Editor.' : 'Renew any time to switch it back on.',
+        icon: m.kind === 'expiring' ? 'hourglass' : 'badge-check',
+        eyebrow: 'MMS PLUS Premium',
+        title: m.kind === 'expiring' ? 'Premium ends soon' : 'Premium has ended',
+        intro:
+          m.kind === 'expiring'
+            ? `Hi ${first(m.name)}, your Premium ends on **${m.until}**. After that your verified badge comes off and stories go to the editors without the AI Editor's assessment.`
+            : `Hi ${first(m.name)}, your Premium ended on **${m.until}**. Your stories still go to our human editors as before; renew any time to get the verified badge and the AI Editor back.`,
+        blocks: [{ type: 'button', label: 'Renew Premium', href: '/premium' }],
+      });
 
     case 'staff_alert': {
       const k = STAFF[m.kind];

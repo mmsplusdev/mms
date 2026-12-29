@@ -1,9 +1,20 @@
+import { waitUntil } from '@vercel/functions';
 import type { AppConfig } from './config.ts';
 import type { AppContext } from './context.ts';
 import type { Db } from './db/index.ts';
 import { createEmailService } from './services/email.ts';
 import { withInAppNotifications } from './services/notify.ts';
 import { checkPaystackKeys, createPaystackClient } from './services/paystack.ts';
+
+/** Keeps background work alive on Vercel; elsewhere the promise simply runs. */
+function runInBackground(task: Promise<unknown>) {
+  const guarded = task.catch((err) => console.error('[background] task failed', err));
+  try {
+    waitUntil(guarded);
+  } catch {
+    // Not on Vercel: nothing to keep alive.
+  }
+}
 
 /** Builds the request context from config and a database connection. */
 export function createContext(config: AppConfig, db: Db, overrides: Partial<AppContext> = {}): AppContext {
@@ -13,6 +24,8 @@ export function createContext(config: AppConfig, db: Db, overrides: Partial<AppC
     config,
     paystack: createPaystackClient(checkPaystackKeys(config.paystackSecretKey, config.paystackPublicKey).secretKey),
     now: () => new Date(),
+    aiFetch: (input, init) => fetch(input, init),
+    background: runInBackground,
     ...overrides,
     // Every transactional email also lands in the recipient's notification centre.
     email: withInAppNotifications(db, email),

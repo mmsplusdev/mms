@@ -23,6 +23,7 @@ import type { AdminMediaRow, SupportContext } from '../../lib/api.ts';
 import type { SupportTicketDetail } from '../../types/mms.ts';
 import { SlotPreview } from '../ads/shared.tsx';
 import { useList } from './AdminQueues.tsx';
+import { AdRefundRequestsPanel } from './AdminAds.tsx';
 import { NoteDialog, type NoteRequest, useAdminAction } from './shared.tsx';
 
 const FilterBar = ({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: Array<[string, string]> }) => (
@@ -496,104 +497,6 @@ export function CampaignReviewTab({ kind, onChange }: { kind: CampaignKind; onCh
 /* Advertiser verification                                             */
 /* ------------------------------------------------------------------ */
 
-export function AdvertisersTab({ onChange }: { onChange: () => void }) {
-  const list = useList<AdAccount>((s) => api.admin.advertisers(s).then((r) => r.accounts), 'pending');
-  const { run, busyId, feedback } = useAdminAction(async () => {
-    await list.reload();
-    onChange();
-  });
-  const [note, setNote] = useState<NoteRequest | null>(null);
-  const decide = (a: AdAccount, decision: 'reject' | 'suspend') =>
-    setNote({
-      title: decision === 'reject' ? `Reject ${a.businessName}` : `Suspend ${a.businessName}`,
-      label: 'Reason (sent to the account owner)',
-      confirmLabel: decision === 'reject' ? 'Reject' : 'Suspend and stop its ads',
-      danger: true,
-      minLength: 5,
-      onSubmit: (n) => run(a.id, () => api.admin.decideAdvertiser(a.id, decision, n), decision === 'reject' ? 'Rejected.' : 'Suspended. Its running ads were stopped.'),
-    });
-  return (
-    <div>
-      {feedback}
-      {list.error && <Alert tone="error" className="mb-3">{list.error}</Alert>}
-      <FilterBar
-        value={list.filter}
-        onChange={list.setFilter}
-        options={[['pending', 'Waiting for checks'], ['verified', 'Verified'], ['rejected', 'Rejected'], ['suspended', 'Suspended'], ['all', 'All']]}
-      />
-      {!list.rows ? (
-        <Spinner />
-      ) : list.rows.length === 0 ? (
-        <EmptyState title="No business accounts here" />
-      ) : (
-        <Table>
-          <thead>
-            <tr>
-              <th>Business</th>
-              <th>Details</th>
-              <th>Status</th>
-              <th className="text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.rows.map((a) => (
-              <tr key={a.id}>
-                <td className="max-w-xs">
-                  <div className="font-semibold">{a.businessName}</div>
-                  <div className="text-xs text-ink-3">
-                    {a.ownerName} · {a.ownerEmail}
-                  </div>
-                </td>
-                <td className="text-xs text-ink-2 max-w-sm">
-                  {a.category}
-                  {a.registrationNumber && ` · RC ${a.registrationNumber}`}
-                  <br />
-                  {a.website && (
-                    <a href={a.website} target="_blank" rel="noopener noreferrer nofollow" className="underline break-all">
-                      {a.website}
-                    </a>
-                  )}
-                  {a.phone && ` · ${a.phone}`}
-                  {a.address && <div>{a.address}</div>}
-                  <div className="text-ink-3">
-                    {a.campaignCount ?? 0} campaigns · balance {naira(a.balanceNaira)}
-                  </div>
-                </td>
-                <td>
-                  <Badge tone={statusTone(a.verificationStatus)} dot>
-                    {a.verificationStatus}
-                  </Badge>
-                  {a.verificationNote && <div className="text-xs text-ink-3 mt-1">{a.verificationNote}</div>}
-                </td>
-                <td>
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    {a.verificationStatus !== 'verified' && (
-                      <Button size="sm" loading={busyId === a.id} onClick={() => run(a.id, () => api.admin.decideAdvertiser(a.id, 'verify', ''), `${a.businessName} verified.`)}>
-                        Verify
-                      </Button>
-                    )}
-                    {a.verificationStatus === 'pending' && (
-                      <Button size="sm" variant="secondary" onClick={() => decide(a, 'reject')}>
-                        Reject
-                      </Button>
-                    )}
-                    {a.verificationStatus === 'verified' && (
-                      <Button size="sm" variant="danger" onClick={() => decide(a, 'suspend')}>
-                        Suspend
-                      </Button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-      <NoteDialog request={note} onClose={() => setNote(null)} />
-    </div>
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* Ad billing: the campaign ledger, adjustments and refunds            */
 /* ------------------------------------------------------------------ */
@@ -612,6 +515,7 @@ export function AdBillingTab() {
   return (
     <div className="space-y-6">
       {error && <Alert tone="error">{error}</Alert>}
+      <AdRefundRequestsPanel onChange={load} />
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         <Stat label="Advertising revenue" value={totals ? naira(sum('revenueNaira')) : '…'} hint="Spent on delivered impressions" accent />
         <Stat label="Paid in" value={totals ? naira(sum('depositsNaira')) : '…'} hint="Top-ups and campaign payments" />

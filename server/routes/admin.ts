@@ -157,13 +157,14 @@ export function createAdminRouter(ctx: AppContext): Router {
        ORDER BY (f.status = 'open') DESC, f.created_at DESC LIMIT 60`
     );
 
-    const opsQueues = (await ctx.db.one<{ reports: number; appeals: number; support: number; campaigns: number; advertisers: number; privacy: number }>(
+    const opsQueues = (await ctx.db.one<{ reports: number; appeals: number; support: number; campaigns: number; advertisers: number; privacy: number; adRefunds: number }>(
       `SELECT (SELECT COUNT(*) FROM content_reports WHERE status = 'open')::int AS reports,
               (SELECT COUNT(*) FROM appeals WHERE status = 'open')::int AS appeals,
               (SELECT COUNT(*) FROM support_tickets WHERE status = 'open')::int AS support,
               (SELECT COUNT(*) FROM campaigns WHERE status = 'under_review')::int AS campaigns,
               (SELECT COUNT(*) FROM ad_accounts WHERE verification_status = 'pending')::int AS advertisers,
-              (SELECT COUNT(*) FROM data_requests WHERE status = 'open' AND kind = 'deletion')::int AS privacy`
+              (SELECT COUNT(*) FROM data_requests WHERE status = 'open' AND kind = 'deletion')::int AS privacy,
+              (SELECT COUNT(*) FROM ad_refund_requests WHERE status = 'open')::int AS "adRefunds"`
     ))!;
 
     const paystackKeys = checkPaystackKeys(ctx.config.paystackSecretKey, ctx.config.paystackPublicKey);
@@ -199,6 +200,7 @@ export function createAdminRouter(ctx: AppContext): Router {
         campaignsInReview: opsQueues.campaigns,
         advertisersPending: opsQueues.advertisers,
         openPrivacyRequests: opsQueues.privacy,
+        adRefundRequests: opsQueues.adRefunds,
       },
       packages: packages.map(toPackageDto),
       wallets: wallets.map((w) => ({
@@ -524,12 +526,15 @@ export function createAdminRouter(ctx: AppContext): Router {
       author_email: string;
       author_phone: string;
       author_full_name: string;
+      author_premium: boolean;
+      ai_assessment: AdminArticleRow['aiAssessment'];
     }>(
       `SELECT a.id, a.slug, a.title, a.subtitle, a.category, a.author_id, a.author_name, a.status, a.review_note,
               a.is_featured, a.featured_rank, a.submitted_at, a.published_at, a.updated_at,
               a.content_type, a.access_type, a.price_credits, a.takedown_reason, a.rights_declared_at,
               a.summary, a.story_format, a.is_continuation, a.chapter_number, a.declarations_accepted_at, a.quality_check,
               u.email AS author_email, u.phone AS author_phone, u.name AS author_full_name,
+              COALESCE(u.premium_until > now(), false) AS author_premium, a.ai_assessment,
               (SELECT count(*)::int FROM content_reports r WHERE r.target_type = 'article' AND r.target_id = a.id AND r.status = 'open') AS open_reports,
               (SELECT count(*)::int FROM article_unlocks u WHERE u.article_id = a.id AND u.status = 'unlocked') AS reads
        FROM articles a JOIN users u ON u.id = a.author_id
@@ -569,6 +574,8 @@ export function createAdminRouter(ctx: AppContext): Router {
       authorEmail: a.author_email,
       authorPhone: a.author_phone,
       authorFullName: a.author_full_name,
+      authorPremium: a.author_premium,
+      aiAssessment: a.ai_assessment ?? null,
     }));
     res.json({ articles });
   });

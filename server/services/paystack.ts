@@ -10,7 +10,10 @@ export type PaystackChannel = 'card' | 'bank' | 'ussd' | 'bank_transfer' | 'mobi
 
 export interface InitializeInput {
   email: string;
+  /** In the smallest unit of the currency: kobo for NGN, cents for USD. */
   amountKobo: number;
+  /** NGN unless set. USD works only when the Paystack account has USD switched on. */
+  currency?: 'NGN' | 'USD';
   reference: string;
   callbackUrl: string;
   channels?: PaystackChannel[];
@@ -131,7 +134,7 @@ export function createPaystackClient(secretKey: string | null, fetchImpl: typeof
       const data = await call<{ authorization_url: string; access_code: string; reference: string }>('POST', '/transaction/initialize', {
         email: input.email,
         amount: input.amountKobo,
-        currency: 'NGN',
+        currency: input.currency ?? 'NGN',
         reference: input.reference,
         callback_url: input.callbackUrl,
         channels: input.channels,

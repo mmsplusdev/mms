@@ -307,6 +307,9 @@ export interface ArticleRow {
   chapter_number?: number | null;
   declarations_accepted_at?: string | null;
   quality_check?: QualityCheck | null;
+  /** The author holds active Premium (selected alongside the summary columns). */
+  author_verified?: boolean;
+  ai_assessment?: unknown;
 }
 
 export type UnlockOutcome =

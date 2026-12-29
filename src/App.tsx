@@ -36,6 +36,9 @@ const AdsPage = lazy(() => import('./pages/ads/AdsPage.tsx').then((m) => ({ defa
 const CampaignPage = lazy(() => import('./pages/ads/CampaignPage.tsx').then((m) => ({ default: m.CampaignPage })));
 const CampaignEditorPage = lazy(() => import('./pages/ads/CampaignEditorPage.tsx').then((m) => ({ default: m.CampaignEditorPage })));
 const EmailPreferencesPage = lazy(() => import('./pages/EmailPreferencesPage.tsx').then((m) => ({ default: m.EmailPreferencesPage })));
+const PremiumPage = lazy(() => import('./pages/PremiumPage.tsx').then((m) => ({ default: m.PremiumPage })));
+const PremiumCallbackPage = lazy(() => import('./pages/PremiumCallbackPage.tsx').then((m) => ({ default: m.PremiumCallbackPage })));
+const ReceiptPage = lazy(() => import('./pages/ReceiptPage.tsx').then((m) => ({ default: m.ReceiptPage })));
 const AdsPaymentCallbackPage = lazy(() => import('./pages/ads/AdsPaymentCallbackPage.tsx').then((m) => ({ default: m.AdsPaymentCallbackPage })));
 
 export default function App() {
@@ -71,11 +74,14 @@ export default function App() {
                 <Route path="ads/new" element={<CampaignEditorPage />} />
                 <Route path="ads/campaigns/:id" element={<CampaignPage />} />
                 <Route path="ads/campaigns/:id/edit" element={<CampaignEditorPage />} />
+                <Route path="premium" element={<PremiumPage />} />
                 <Route element={<RequireAuth roles={['creator', 'publisher', 'admin']} />}>
                   <Route path="studio" element={<StudioPage />} />
                 </Route>
               </Route>
               <Route path="ads/payment-callback" element={<AdsPaymentCallbackPage />} />
+              <Route path="premium/payment-callback" element={<PremiumCallbackPage />} />
+              <Route path="receipts/:ref" element={<ReceiptPage />} />
             </Route>
             {/* Writing gets the full width of the screen. */}
             <Route element={<RequireAuth roles={['creator', 'publisher', 'admin']} />}>
