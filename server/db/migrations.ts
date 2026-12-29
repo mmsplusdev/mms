@@ -901,6 +901,24 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
       CREATE INDEX premium_payments_open_idx ON premium_payments (created_at) WHERE status IN ('pending', 'abandoned');
     `,
   },
+  {
+    id: '008_paystack_answers',
+    sql: `
+      -- What Paystack last said about a Premium payment that is not through, for staff to read.
+      ALTER TABLE premium_payments ADD COLUMN gateway_status TEXT;
+      ALTER TABLE premium_payments ADD COLUMN gateway_message TEXT;
+    `,
+  },
+  {
+    id: '009_editor_assist',
+    sql: `
+      -- Writing help in the story editor is counted on its own, with its own daily allowance.
+      ALTER TABLE ai_usage DROP CONSTRAINT IF EXISTS ai_usage_feature_check;
+      ALTER TABLE ai_usage ADD CONSTRAINT ai_usage_feature_check
+        CHECK (feature IN ('editor_review', 'editor_assist', 'editorial_assessment', 'connection_test'));
+      CREATE INDEX ai_usage_feature_idx ON ai_usage (user_id, feature, created_at DESC);
+    `,
+  },
 ];
 
 /** Applies any migrations not yet recorded. Safe to run on every deploy. */

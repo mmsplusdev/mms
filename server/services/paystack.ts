@@ -24,11 +24,21 @@ export interface PaystackTransaction {
   status: 'success' | 'failed' | 'abandoned' | 'ongoing' | 'pending' | 'processing' | 'queued' | 'reversed';
   reference: string;
   amount: number;
+  /** What we asked for; amount can be higher when the account passes Paystack's fees on to customers. */
+  requested_amount?: number;
   currency: string;
   channel: string | null;
   gateway_response: string | null;
   id: number;
   paid_at: string | null;
+}
+
+/**
+ * Whether a successful charge paid for what was ordered. At least the price, in the right
+ * currency: when fees are passed on to customers Paystack reports the larger amount charged.
+ */
+export function coversPrice(t: Pick<PaystackTransaction, 'amount' | 'currency'>, priceMinor: number, currency: string): boolean {
+  return t.currency === currency && Number(t.amount) >= priceMinor;
 }
 
 export interface PaystackTransfer {

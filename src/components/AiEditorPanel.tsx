@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { BadgeCheck, Check, ExternalLink, Sparkles } from 'lucide-react';
-import { Alert, Badge, Button, buttonClass, Card, errorMessage, Modal } from './ui.tsx';
+import { Check, Sparkles } from 'lucide-react';
+import { PremiumUpgradeModal } from './AiAssist.tsx';
+import { Alert, Badge, Button, Card, errorMessage } from './ui.tsx';
 import { api, ApiError, type AiStoryInput } from '../lib/api.ts';
 import { useSession } from '../lib/session.tsx';
 import type { AiEditorReview } from '../types/mms.ts';
@@ -205,43 +206,7 @@ export function AiEditorPanel({
           </div>
         </div>
       )}
-      <Modal open={upgrade !== null} onClose={() => setUpgrade(null)} title={upgrade === 'ended' ? 'Renew Premium to use the AI Editor' : 'Upgrade to use the AI Editor'} width="max-w-md">
-        <div className="space-y-4 text-[14px] text-ink-2">
-          <p className="leading-relaxed">
-            {upgrade === 'ended' ? 'Your Premium has ended. ' : ''}The AI Editor is part of Premium. It gives your draft a careful first read before you submit:
-          </p>
-          <ul className="space-y-1.5">
-            {['A score and what to improve', 'Line edits you can apply in one tap', 'Headline ideas and a suggested summary'].map((x) => (
-              <li key={x} className="flex gap-2">
-                <Check className="w-4 h-4 mt-0.5 text-positive shrink-0" /> {x}
-              </li>
-            ))}
-            <li className="flex gap-2">
-              <BadgeCheck className="w-4 h-4 mt-0.5 text-info shrink-0" /> A verified badge beside your name
-            </li>
-          </ul>
-          {settings?.premiumPlan && (
-            <div className="rounded-lg border border-brass/40 bg-brass-soft px-4 py-3 text-ink">
-              <span className="font-semibold">₦{settings.premiumPlan.monthlyNaira.toLocaleString('en-NG')} a month</span>
-              <span className="text-ink-2">
-                {' '}
-                · from {settings.premiumPlan.minMonths} months (₦{(settings.premiumPlan.monthlyNaira * settings.premiumPlan.minMonths).toLocaleString('en-NG')})
-              </span>
-            </div>
-          )}
-          <p className="text-[13px] text-ink-3">Without Premium, your story still gets a full review by our human editors.</p>
-          <div className="space-y-2">
-            <a href="/premium" target="_blank" rel="noopener" className={buttonClass('gold', 'md', 'w-full')} onClick={() => setUpgrade(null)}>
-              {upgrade === 'ended' ? 'Renew Premium' : 'Get Premium'}
-              <ExternalLink className="w-4 h-4 ml-1.5" aria-hidden="true" />
-            </a>
-            <p className="text-center text-xs text-ink-3">Opens in a new tab, so this draft stays open. Come back here when you are done and press Review my draft.</p>
-            <Button variant="ghost" size="sm" className="w-full" onClick={() => setUpgrade(null)}>
-              Not now
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      <PremiumUpgradeModal reason={upgrade} onClose={() => setUpgrade(null)} />
     </Card>
   );
 }

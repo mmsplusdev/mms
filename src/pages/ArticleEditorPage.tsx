@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AiSuggest, useAiAssist } from '../components/AiAssist.tsx';
 import { AiEditorPanel } from '../components/AiEditorPanel.tsx';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowDown, ArrowUp, Check, CheckCircle2, ChevronLeft, Circle, ExternalLink, FileText, FileUp, Film, Image as ImageIcon, Lock, Newspaper, Trash2, Unlock, X } from 'lucide-react';
@@ -165,9 +166,23 @@ export function ArticleEditorPage() {
   const needsChapter = form.storyFormat === 'chapter' || form.isContinuation;
   const words = `${form.previewContent} ${form.fullContent}`.trim().split(/\s+/).filter(Boolean).length;
   const locked = Boolean(saving) || status === 'archived' || status === 'taken_down' || status === 'declined';
+  const aiStory = {
+    articleId: existing?.id ?? null,
+    title: form.title,
+    subtitle: form.subtitle,
+    summary: form.summary,
+    previewContent: form.previewContent,
+    fullContent: form.fullContent,
+    category: form.category,
+    contentType: form.contentType,
+    sourceReferences: form.sourceReferences,
+    tags: form.tags,
+  };
+  const { assist, upgradeModal } = useAiAssist(aiStory);
 
   return (
     <>
+      {upgradeModal}
       {/* Writing toolbar: where you are, the story's state and the two actions. */}
       <div className="sticky top-16 z-30 border-b border-line bg-canvas/90 backdrop-blur supports-[backdrop-filter]:bg-canvas/75">
         <div className="max-w-page mx-auto px-5 sm:px-8 h-14 flex items-center gap-3">
@@ -321,6 +336,7 @@ export function ArticleEditorPage() {
                   <Textarea id={fid} rows={6} value={form.summary} maxLength={2000} onChange={(e) => set('summary', e.target.value)} placeholder="Write your summary here: what the story is about, who is in it and why it matters now." />
                 )}
               </Field>
+              <AiSuggest assist={assist} action="summary" onUse={(t) => set('summary', t)} />
             </FormSection>
 
             <FormSection n={4} title="Your story" note="Upload your Word manuscript, or write and edit it here.">
@@ -355,6 +371,7 @@ export function ArticleEditorPage() {
               placeholder="Headline"
               className="mt-3 font-serif text-[32px] sm:text-[40px] leading-[1.1] font-medium text-ink"
             />
+            <AiSuggest assist={assist} action="headline" onUse={(h) => set('title', h)} className="mt-1" />
             <label className="sr-only" htmlFor="story-subtitle">
               Subtitle
             </label>
@@ -366,6 +383,7 @@ export function ArticleEditorPage() {
               placeholder="A subtitle: one or two sentences that make readers want more."
               className="mt-3 font-serif text-[19px] sm:text-[21px] leading-snug text-ink-2"
             />
+            <AiSuggest assist={assist} action="subtitle" onUse={(t) => set('subtitle', t)} className="mt-1" />
 
             <div className="mt-8 pt-7 border-t border-line">
               <Field label="Free preview" hint="Everyone can read this part, so make it count. At least 20 characters.">
@@ -376,6 +394,7 @@ export function ArticleEditorPage() {
                     onChange={(v) => set('previewContent', v)}
                     rows={6}
                     allowImages={false}
+                    ai={assist}
                     placeholder="Open with the news, the number or the question your story answers."
                   />
                 )}
@@ -399,7 +418,9 @@ export function ArticleEditorPage() {
             </div>
 
             <Field label={form.contentType === 'article' ? 'Full story' : 'Story text'} hint={isFree ? 'Free to read for everyone.' : 'Only readers who unlock the story see this.'}>
-              {(fid) => <MarkdownEditor id={fid} value={form.fullContent} onChange={(v) => set('fullContent', v)} rows={form.contentType === 'article' ? 20 : 10} placeholder="The rest of your story." />}
+              {(fid) => (
+                <MarkdownEditor id={fid} value={form.fullContent} onChange={(v) => set('fullContent', v)} rows={form.contentType === 'article' ? 20 : 10} ai={assist} placeholder="The rest of your story." />
+              )}
             </Field>
 
             {form.contentType === 'photo' && <GalleryEditor gallery={form.gallery} onChange={(g) => set('gallery', g)} locked={isFree ? null : 'Locked readers see the first photo only.'} />}
@@ -503,18 +524,7 @@ export function ArticleEditorPage() {
             <SubmissionTracker status={status} />
             <WhatHappensNext premium={Boolean(user?.premium?.active)} />
             <AiEditorPanel
-              story={{
-                articleId: existing?.id ?? null,
-                title: form.title,
-                subtitle: form.subtitle,
-                summary: form.summary,
-                previewContent: form.previewContent,
-                fullContent: form.fullContent,
-                category: form.category,
-                contentType: form.contentType,
-                sourceReferences: form.sourceReferences,
-                tags: form.tags,
-              }}
+              story={aiStory}
               onApplySummary={(t) => set('summary', t)}
               onApplyHeadline={(h) => set('title', h)}
               onApplyLineEdit={(original, suggestion) => {

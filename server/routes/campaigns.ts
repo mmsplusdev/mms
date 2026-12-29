@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { coversPrice } from '../services/paystack.ts';
 import { nairaToKobo } from '../../src/lib/walletEngine.ts';
 import { type Check, checkAdLink, checkBusinessName, checkEmail, checkPhone, checkRegistration, checkWebsite, formatPhone } from '../../src/lib/businessValidation.ts';
 import type { AdBilling, AdDocument, AdOverview, AdSlot, ArticleCategory, CampaignReport, Placement } from '../../src/types/mms.ts';
@@ -1036,7 +1037,7 @@ export async function settleCampaignPayment(ctx: AppContext, reference: string, 
     const row = (await q.one<typeof p & { campaign_id: string | null }>('SELECT * FROM campaign_payments WHERE id = $1 FOR UPDATE', [p.id]))!;
     if (row.status === 'verified' || !gateway) return 'verified' as const;
     if (gateway.status === 'success') {
-      if (gateway.amount !== Number(row.amount_kobo) || gateway.currency !== 'NGN') {
+      if (!coversPrice(gateway, Number(row.amount_kobo), 'NGN')) {
         await q.query("UPDATE campaign_payments SET status = 'failed', failure_reason = $1 WHERE id = $2", [`Amount mismatch: paid ${gateway.amount} ${gateway.currency}`, row.id]);
         return 'failed' as const;
       }

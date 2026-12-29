@@ -13,6 +13,8 @@ import type {
   AdTransactionRow,
   AiAdminData,
   AiAssessment,
+  AiAssistAction,
+  AiAssistResult,
   AiEditorReview,
   AiProviderDto,
   PremiumPlan,
@@ -438,6 +440,7 @@ export const api = {
   },
   receipt: (ref: string) => get<{ receipt: Receipt }>(`/receipts/${encodeURIComponent(ref)}`),
   aiReview: (story: AiStoryInput) => post<{ review: AiEditorReview }>('/creator/ai/review', story),
+  aiAssist: (action: AiAssistAction, story: AiStoryInput, passage = '') => post<{ assist: AiAssistResult }>('/creator/ai/assist', { ...story, action, passage }),
 
   // Promotion and advertising
   ads: {
@@ -534,6 +537,8 @@ export const api = {
       post<{ ok: true; until: string; extended: boolean }>('/admin/premium/grant', { ...who, months, note }),
     searchUsers: (q: string) => get<{ users: AdminUserRow[] }>(`/admin/users?q=${encodeURIComponent(q)}`),
     revokePremium: (userId: string, note: string) => post<{ ok: true }>('/admin/premium/revoke', { userId, note }),
+    checkPremiumPayment: (ref: string) =>
+      post<PremiumPaymentResult & { paystackStatus: string | null; paystackMessage: string | null }>(`/admin/premium/payments/${encodeURIComponent(ref)}/check`),
     adjustAdAccount: (id: string, amountNaira: number, reason: string) => post<{ ok: true; balanceNaira: number }>(`/admin/ad-accounts/${id}/adjust`, { amountNaira, reason }),
     refundAdAccount: (id: string, amountNaira: number, reference: string, reason: string) =>
       post<{ ok: true; balanceNaira: number }>(`/admin/ad-accounts/${id}/refund`, { amountNaira, reference, reason }),

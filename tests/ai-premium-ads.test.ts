@@ -120,6 +120,64 @@ describe('the AI Editor is for Premium writers', () => {
     assert.equal((await chidi.post('/api/creator/ai/review', { ...draft, previewContent: 'Too short.', fullContent: '' })).status, 400);
   });
 
+  test('writing help in the editor: free writers are asked to upgrade, Premium writers get suggestions', async () => {
+    const story = { ...draft, summary: 'How the tariff affects importers.', category: 'Single story' };
+    // Asked to upgrade before anything else is checked, even with nothing selected.
+    const zainab = await as('zainab@mmsplus.ng');
+    for (const action of ['headline', 'improve', 'continue']) {
+      const r = await zainab.post('/api/creator/ai/assist', { ...story, action, passage: '' });
+      assert.equal(r.status, 402, `${action}: ${r.text}`);
+      assert.equal(r.json.needsPremium, true);
+    }
+    const amaka = await as('reader@mmsplus.ng');
+    assert.equal((await amaka.post('/api/creator/ai/assist', { ...story, action: 'headline' })).status, 403, 'readers are not writers');
+
+    const chidi = await as('creator@mmsplus.ng');
+    srv.ai.calls.length = 0;
+    const ideas = await chidi.post('/api/creator/ai/assist', { ...story, action: 'headline' });
+    assert.equal(ideas.status, 200, ideas.text);
+    assert.deepEqual(ideas.json.assist.options, [
+      'Lagos port charges rise ahead of the new tariff',
+      'Importers brace for higher Apapa charges',
+      'What the new port tariff means for importers',
+    ]);
+    assert.equal(ideas.json.assist.note, 'Check the tariff date.');
+    assert.equal(ideas.json.assist.remainingToday, 199, 'ten writing helps for each daily review');
+    const sent = srv.ai.calls.at(-1)!.body;
+    assert.equal(sent.response_format.json_schema.name, 'editor_assist');
+    assert.match(sent.messages[0].content, /headline options/);
+    assert.match(sent.messages[1].content, /Port charges rose/, 'ideas come from the story itself');
+
+    const fixed = await chidi.post('/api/creator/ai/assist', { ...story, action: 'grammar', passage: 'Port charges has rose sharply.' });
+    assert.equal(fixed.status, 200, fixed.text);
+    assert.equal(fixed.json.assist.options.length, 1, 'a rewrite is one suggestion');
+    assert.match(srv.ai.calls.at(-1)!.body.messages[1].content, /The passage:\nPort charges has rose sharply\./);
+
+    assert.equal((await chidi.post('/api/creator/ai/assist', { ...story, action: 'improve', passage: '  ' })).status, 400, 'nothing to improve');
+    assert.equal((await chidi.post('/api/creator/ai/assist', { ...story, action: 'shorten', passage: 'word '.repeat(3000) })).status, 400, 'too long for one go');
+    const longStory = 'Opening words of the piece. ' + 'More of the story follows here. '.repeat(500) + 'The last sentence so far.';
+    const onward = await chidi.post('/api/creator/ai/assist', { ...story, action: 'continue', passage: longStory });
+    assert.equal(onward.status, 200, onward.text);
+    const prompt: string = srv.ai.calls.at(-1)!.body.messages[1].content;
+    assert.match(prompt, /The last sentence so far\.$/, 'continues from where the writer stopped');
+    assert.doesNotMatch(prompt, /Opening words/, 'only the recent part of a long story is sent');
+    assert.equal(
+      (await chidi.post('/api/creator/ai/assist', { ...story, action: 'subtitle', previewContent: 'Too short.', fullContent: '' })).status,
+      400,
+      'ideas need some story to work from'
+    );
+
+    // Writing help has its own allowance: the day's reviews are untouched.
+    const counted = await srv.db.query<{ feature: string; n: number }>(
+      "SELECT feature, count(*)::int AS n FROM ai_usage WHERE user_id = (SELECT id FROM users WHERE email = 'creator@mmsplus.ng') AND ok GROUP BY feature ORDER BY feature"
+    );
+    assert.deepEqual(counted.map((c) => [c.feature, c.n]), [['editor_assist', 3], ['editor_review', 1]]);
+    const admin = await as('admin@mmsplus.ng');
+    const usage = (await admin.get('/api/admin/ai')).json;
+    assert.equal(usage.usage.last30.assists, 3);
+    assert.ok(usage.recent.some((r: { feature: string }) => r.feature === 'editor_assist'));
+  });
+
   test('a Premium submission gets an AI assessment for the editors in the background', async () => {
     const chidi = await as('creator@mmsplus.ng');
     const story = {
@@ -323,6 +381,54 @@ describe('Premium membership', () => {
     assert.equal(await statusOf(third.json.reference), 'verified');
     assert.equal((await cron('/api/cron/payment-check')).premiumChecked, 0, 'each payment is asked about at most every two minutes');
     assert.equal((await fetch(`${srv.baseUrl}/api/cron/payment-check`)).status, 401);
+  });
+
+  test('fees passed on to the payer still count, and staff see what Paystack said', async () => {
+    const statusOf = async (ref: string) => (await srv.db.one<{ status: string }>('SELECT status FROM premium_payments WHERE payment_ref = $1', [ref]))!.status;
+    const hook = (body: object, signature?: string) => {
+      const raw = JSON.stringify(body);
+      return fetch(`${srv.baseUrl}/api/webhooks/paystack`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-paystack-signature': signature ?? srv.paystack.sign(raw) },
+        body: raw,
+      });
+    };
+    const admin = await as('admin@mmsplus.ng');
+    const before = (await admin.get('/api/admin/premium')).json;
+    assert.match(before.webhook.url, /^https?:\/\/.+\/api\/webhooks\/paystack$/);
+
+    // Paystack charged the price plus its fee: Premium is still given.
+    const zainab = await as('zainab@mmsplus.ng');
+    const paid = await zainab.post('/api/premium/checkout', { months: 3 });
+    srv.paystack.outcomes.set(paid.json.reference, { status: 'success', amount: 600_000 + 10_000 });
+    const notice = await hook({ event: 'charge.success', data: { reference: paid.json.reference } });
+    assert.equal(notice.status, 200);
+    assert.equal(await statusOf(paid.json.reference), 'verified');
+
+    // Less than the price is never accepted.
+    const short = await zainab.post('/api/premium/checkout', { months: 3 });
+    srv.paystack.outcomes.set(short.json.reference, { status: 'success', amount: 500_000 });
+    assert.equal((await zainab.post('/api/premium/verify', { reference: short.json.reference })).json.status, 'failed');
+
+    // A checkout the payer has not finished: staff read Paystack's answer and can ask again.
+    const open = await zainab.post('/api/premium/checkout', { months: 6 });
+    srv.paystack.outcomes.set(open.json.reference, { status: 'ongoing' });
+    const asked = await admin.post(`/api/admin/premium/payments/${open.json.reference}/check`, {});
+    assert.equal(asked.status, 200, asked.text);
+    assert.equal(asked.json.paystackStatus, 'ongoing');
+    const listed = (await admin.get('/api/admin/premium')).json;
+    const row = listed.payments.find((p: { ref: string }) => p.ref === open.json.reference);
+    assert.equal(row.paystackStatus, 'ongoing');
+    assert.ok(row.checkedAt);
+    assert.ok(listed.webhook.lastReceivedAt, 'the notice above was recorded');
+    srv.paystack.outcomes.set(open.json.reference, { status: 'success' });
+    assert.equal((await admin.post(`/api/admin/premium/payments/${open.json.reference}/check`, {})).json.status, 'verified');
+
+    // A notice signed with another key (a Test-mode webhook against Live keys) is turned away and shown.
+    assert.equal((await hook({ event: 'charge.success', data: { reference: 'x' } }, 'bad-signature')).status, 401);
+    assert.ok((await admin.get('/api/admin/premium')).json.webhook.lastRejectedAt);
+    const editor = await as('editor@mmsplus.ng');
+    assert.equal((await editor.post(`/api/admin/premium/payments/${open.json.reference}/check`, {})).status, 403);
   });
 });
 

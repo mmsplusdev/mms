@@ -5,6 +5,7 @@ import { HttpError } from '../http.ts';
 import { aiAvailable } from './ai.ts';
 import { emailUser, lagosDate } from './mailer.ts';
 import { notify } from './notify.ts';
+import { coversPrice } from './paystack.ts';
 import { getSettings, type Settings } from './settings.ts';
 
 /**
@@ -63,6 +64,10 @@ export interface PremiumPaymentRow {
   note: string | null;
   created_at: string;
   verified_at: string | null;
+  failure_reason?: string | null;
+  gateway_status?: string | null;
+  gateway_message?: string | null;
+  checked_at?: string | null;
 }
 
 export function toPremiumPaymentDto(p: PremiumPaymentRow): PremiumPaymentRecord {
@@ -82,13 +87,16 @@ export function toPremiumPaymentDto(p: PremiumPaymentRow): PremiumPaymentRecord 
   };
 }
 
-export async function aiUsedToday(q: Queryable, userId: string): Promise<number> {
+export async function aiUsedToday(q: Queryable, userId: string, feature: 'editor_review' | 'editor_assist' = 'editor_review'): Promise<number> {
   const r = await q.one<{ n: number }>(
-    "SELECT count(*)::int AS n FROM ai_usage WHERE user_id = $1 AND feature = 'editor_review' AND ok AND created_at > date_trunc('day', now())",
-    [userId]
+    "SELECT count(*)::int AS n FROM ai_usage WHERE user_id = $1 AND feature = $2 AND ok AND created_at > date_trunc('day', now())",
+    [userId, feature]
   );
   return r?.n ?? 0;
 }
+
+/** Writing help is small and frequent, so each member gets ten for every full review. */
+export const assistDailyLimit = (reviewsPerDay: number) => reviewsPerDay * 10;
 
 export async function premiumView(ctx: AppContext, userId: string): Promise<PremiumView> {
   const settings = await getSettings(ctx.db);
@@ -120,8 +128,14 @@ export async function settlePremiumPayment(ctx: AppContext, reference: string, e
   const status = await ctx.db.tx(async (q) => {
     const row = (await q.one<PremiumPaymentRow>('SELECT * FROM premium_payments WHERE id = $1 FOR UPDATE', [p.id]))!;
     if (row.status === 'verified' || !gateway) return 'verified' as const;
+    // Paystack's latest answer, for staff looking at a payment that is not through yet.
+    await q.query('UPDATE premium_payments SET gateway_status = $1, gateway_message = $2, checked_at = now() WHERE id = $3', [
+      gateway.status,
+      gateway.gateway_response?.slice(0, 200) ?? null,
+      row.id,
+    ]);
     if (gateway.status === 'success') {
-      if (gateway.amount !== Number(row.amount_minor) || gateway.currency !== row.currency) {
+      if (!coversPrice(gateway, Number(row.amount_minor), row.currency)) {
         await q.query("UPDATE premium_payments SET status = 'failed', failure_reason = $1 WHERE id = $2", [`Amount mismatch: paid ${gateway.amount} ${gateway.currency}`, row.id]);
         return 'failed' as const;
       }
@@ -183,7 +197,9 @@ export async function reconcilePremiumPayments(ctx: AppContext, opts: { userId?:
      WHERE id IN (
        SELECT id FROM premium_payments
        WHERE source = 'paystack'
-         AND ((status = 'pending' AND created_at > now() - interval '7 days') OR (status = 'abandoned' AND created_at > now() - interval '2 days'))
+         AND ((status = 'pending' AND created_at > now() - interval '7 days')
+           OR (status = 'abandoned' AND created_at > now() - interval '2 days')
+           OR (status = 'failed' AND failure_reason LIKE 'Amount mismatch%' AND created_at > now() - interval '7 days'))
          AND (checked_at IS NULL OR checked_at < now() - interval '2 minutes')
          AND ($1::text IS NULL OR user_id = $1)
        ORDER BY created_at DESC

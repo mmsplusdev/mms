@@ -9,6 +9,7 @@ import { initiatePurchase, sendReceipt, settlePayment, toPaymentDto } from '../s
 import { settleTransfer } from '../services/payouts.ts';
 import { settlePremiumPayment } from '../services/premium.ts';
 import { settleCampaignPayment } from './campaigns.ts';
+import { setSetting } from '../services/settings.ts';
 import { getWalletSummary, type PaymentRow } from '../services/wallet.ts';
 
 export function createPaymentsRouter(ctx: AppContext): Router {
@@ -176,6 +177,8 @@ export function paystackWebhookHandler(ctx: AppContext) {
       } catch {
         // unparseable body: nothing to attribute
       }
+      // Staff see when deliveries were last turned away (a test-mode URL or a mismatched key).
+      await setSetting(ctx.db, 'paystack_webhook_rejected_at', new Date().toISOString()).catch(() => undefined);
       throw new HttpError(401, 'Invalid signature.');
     }
 

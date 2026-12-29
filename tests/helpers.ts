@@ -15,7 +15,7 @@ export const TEST_ORIGIN = 'http://mms.test';
 export const PAYSTACK_TEST_KEY = 'sk_test_fake_key_for_unit_tests';
 export const DEMO_PASSWORD = 'Demo-Password-123';
 
-type GatewayStatus = 'success' | 'failed' | 'abandoned' | 'pending';
+type GatewayStatus = 'success' | 'failed' | 'abandoned' | 'pending' | 'ongoing';
 
 /** A stand-in for api.paystack.co that records calls and answers from in-memory state. */
 export function createFakePaystack() {
@@ -114,6 +114,10 @@ export const FAKE_AI_REPLIES: Record<string, unknown> = {
     factChecks: ['Tariff figure'],
   },
   connection_test: { ok: true, reply: 'Hello MMS PLUS editors today' },
+  editor_assist: {
+    options: ['"Lagos port charges rise ahead of the new tariff"', 'Headline: Importers brace for higher Apapa charges', 'What the new port tariff means for importers', 'A fourth that is dropped'],
+    note: 'Check the tariff date.',
+  },
 };
 
 /** A stand-in for an OpenAI-compatible AI service (Meta Muse and the others). */

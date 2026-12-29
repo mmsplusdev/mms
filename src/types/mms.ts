@@ -1317,10 +1317,21 @@ export interface AiAdminData {
   plan: PremiumPlan;
   aiDailyLimit: number;
   usage: {
-    last30: { total: number; ok: number; failed: number; editorReviews: number; assessments: number; inputTokens: number; outputTokens: number };
+    last30: { total: number; ok: number; failed: number; editorReviews: number; assists: number; assessments: number; inputTokens: number; outputTokens: number };
     today: number;
   };
   recent: Array<{ id: string; feature: string; userName: string | null; providerLabel: string; model: string; ok: boolean; error: string | null; durationMs: number; createdAt: string }>;
+}
+
+/** Writing help in the story editor. The first three fill a field; the rest rewrite a passage. */
+export const AI_ASSIST_ACTIONS = ['headline', 'subtitle', 'summary', 'improve', 'grammar', 'shorten', 'expand', 'continue'] as const;
+export type AiAssistAction = (typeof AI_ASSIST_ACTIONS)[number];
+
+export interface AiAssistResult {
+  action: AiAssistAction;
+  options: string[];
+  note: string;
+  remainingToday: number;
 }
 
 export interface AiEditorReview {
@@ -1381,5 +1392,18 @@ export interface AdminPremiumData {
   plan: PremiumPlan;
   totals: { active: number; expiringSoon: number; revenueNaira: number; revenueUsd: number; last30Naira: number; last30Usd: number };
   members: Array<{ userId: string; name: string; email: string; role: UserRole; until: string; since: string | null }>;
-  payments: Array<PremiumPaymentRecord & { userName: string; userEmail: string }>;
+  payments: Array<
+    PremiumPaymentRecord & {
+      userName: string;
+      userEmail: string;
+      failureReason: string | null;
+      /** Paystack's last answer for a payment that is not through: abandoned, ongoing, failed… */
+      paystackStatus: string | null;
+      paystackMessage: string | null;
+      checkedAt: string | null;
+    }
+  >;
+  /** Whether Paystack's payment notices are reaching the site. */
+  webhook: { url: string; lastReceivedAt: string | null; receivedThisWeek: number; lastRejectedAt: string | null };
+  paystackMode: 'test' | 'live' | null;
 }

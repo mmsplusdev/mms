@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff, KeyRound, Plus, Sparkles, XCircle } from 'lucide-react';
 import { Alert, Badge, Button, Card, errorMessage, Field, Input, Select, Spinner, Stat, statusTone, Table } from '../../components/ui.tsx';
 import { api } from '../../lib/api.ts';
-import { date, dateTime, naira } from '../../lib/format.ts';
+import { date, dateTime, naira, timeAgo } from '../../lib/format.ts';
 import type { AdminPremiumData, AiAdminData, AiProviderDto } from '../../types/mms.ts';
 import { NoteDialog, type NoteRequest, useAdminAction } from './shared.tsx';
 import { type VerifyTarget, VerifyUserDialog } from './VerifyUserDialog.tsx';
 
 const FEATURE_LABEL: Record<string, string> = {
   editor_review: 'AI Editor review',
+  editor_assist: 'Writing help',
   editorial_assessment: 'Submission assessment',
   connection_test: 'Connection test',
 };
@@ -100,7 +101,7 @@ export function AiPremiumTab() {
         <h2 className="font-sans text-[15px] font-semibold text-ink mb-3">AI usage</h2>
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
           <Stat label="Requests, last 30 days" value={data.usage.last30.total.toLocaleString('en-NG')} hint={`${data.usage.today} today`} />
-          <Stat label="AI Editor reviews" value={data.usage.last30.editorReviews.toLocaleString('en-NG')} />
+          <Stat label="AI Editor reviews" value={data.usage.last30.editorReviews.toLocaleString('en-NG')} hint={`${data.usage.last30.assists.toLocaleString('en-NG')} writing helps`} />
           <Stat label="Submission assessments" value={data.usage.last30.assessments.toLocaleString('en-NG')} />
           <Stat
             label="Failed"
@@ -354,7 +355,9 @@ function PremiumSettings({ data, onSaved }: { data: AiAdminData; onSaved: () => 
       <div className="mt-4 grid sm:grid-cols-3 gap-4">
         <Field label="Price per month (₦)">{(id) => <Input id={id} type="number" min={100} step={100} value={f.monthlyNaira} onChange={(e) => set('monthlyNaira', e.target.value)} />}</Field>
         <Field label="Price per month (US$)">{(id) => <Input id={id} type="number" min={0.5} step={0.5} value={f.monthlyUsd} onChange={(e) => set('monthlyUsd', e.target.value)} />}</Field>
-        <Field label="AI Editor reviews per member per day">{(id) => <Input id={id} type="number" min={1} max={500} value={f.aiDailyLimit} onChange={(e) => set('aiDailyLimit', e.target.value)} />}</Field>
+        <Field label="AI Editor reviews per member per day" hint={`Writing help in the editor: ${(Number(f.aiDailyLimit) || 0) * 10} a day, ten for each review.`}>
+          {(id) => <Input id={id} type="number" min={1} max={500} value={f.aiDailyLimit} onChange={(e) => set('aiDailyLimit', e.target.value)} />}
+        </Field>
         <Field label="Shortest plan (months)">{(id) => <Input id={id} type="number" min={1} max={24} value={f.minMonths} onChange={(e) => set('minMonths', e.target.value)} />}</Field>
         <Field label="Longest plan (months)">{(id) => <Input id={id} type="number" min={1} max={60} value={f.maxMonths} onChange={(e) => set('maxMonths', e.target.value)} />}</Field>
         <label className="flex items-start gap-2.5 text-[13.5px] text-ink-2 cursor-pointer self-end pb-2">
@@ -403,6 +406,7 @@ function PremiumMembers() {
   const { run, busyId, feedback, setNotice } = useAdminAction(load);
   if (!data) return <Spinner />;
   const t = data.totals;
+  const waiting = data.payments.filter((p) => p.source === 'paystack' && p.status !== 'verified' && p.status !== 'abandoned').length;
   return (
     <section className="space-y-4">
       <h2 className="font-sans text-[15px] font-semibold text-ink">Premium members</h2>
@@ -488,9 +492,15 @@ function PremiumMembers() {
           </Button>
         </Card>
       </div>
+      <PaystackHealth webhook={data.webhook} mode={data.paystackMode} />
       {data.payments.length > 0 && (
-        <details className="rounded-lg border border-line p-3">
-          <summary className="text-[13px] font-medium text-ink-2 cursor-pointer">Recent Premium payments ({data.payments.length})</summary>
+        <details className="rounded-lg border border-line p-3" open={waiting > 0}>
+          <summary className="text-[13px] font-medium text-ink-2 cursor-pointer">
+            Recent Premium payments ({data.payments.length}){waiting > 0 ? ` · ${waiting} not through yet` : ''}
+          </summary>
+          <p className="mt-2 text-[12.5px] text-ink-3">
+            Payments that are not through are checked with Paystack automatically: when the member visits, every 30 minutes, and when this page opens. Paystack decides; nobody needs to confirm them by hand.
+          </p>
           <div className="mt-3">
             <Table>
               <thead>
@@ -503,20 +513,64 @@ function PremiumMembers() {
                 </tr>
               </thead>
               <tbody>
-                {data.payments.map((p) => (
-                  <tr key={p.id}>
-                    <td className="text-xs text-ink-3 whitespace-nowrap">{dateTime(p.createdAt)}</td>
-                    <td className="text-[13px]">
-                      {p.userName}
-                      <div className="text-xs text-ink-3">{p.userEmail}</div>
-                    </td>
-                    <td className="font-mono">{p.months}</td>
-                    <td>
-                      <Badge tone={statusTone(p.status)}>{p.source === 'admin_grant' ? 'given' : p.status === 'verified' ? 'paid' : p.status}</Badge>
-                    </td>
-                    <td className="text-right font-mono">{p.source === 'admin_grant' ? '—' : p.currency === 'USD' ? `$${p.amount.toFixed(2)}` : naira(p.amount)}</td>
-                  </tr>
-                ))}
+                {data.payments.map((p) => {
+                  const open = p.source === 'paystack' && p.status !== 'verified';
+                  return (
+                    <tr key={p.id}>
+                      <td className="text-xs text-ink-3 whitespace-nowrap">
+                        {dateTime(p.createdAt)}
+                        <div className="font-mono text-[11px] text-ink-4">{p.ref}</div>
+                      </td>
+                      <td className="text-[13px]">
+                        {p.userName}
+                        <div className="text-xs text-ink-3">{p.userEmail}</div>
+                      </td>
+                      <td className="font-mono">{p.months}</td>
+                      <td className="min-w-[200px]">
+                        <Badge tone={statusTone(p.status)}>{p.source === 'admin_grant' ? 'given' : p.status === 'verified' ? 'paid' : p.status}</Badge>
+                        {open && (
+                          <div className="mt-1.5 space-y-1.5 text-xs text-ink-3">
+                            <div>
+                              {p.paystackStatus ? (
+                                <>
+                                  Paystack says <strong className="text-ink-2">{PAYSTACK_WORDS[p.paystackStatus] ?? p.paystackStatus}</strong>
+                                  {p.paystackMessage ? ` (${p.paystackMessage})` : ''}
+                                  {p.checkedAt ? ` · checked ${timeAgo(p.checkedAt)}` : ''}
+                                </>
+                              ) : (
+                                'Not checked with Paystack yet.'
+                              )}
+                              {p.failureReason && <div>{p.failureReason}</div>}
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={busyId === p.ref}
+                              onClick={async () => {
+                                let said = '';
+                                await run(
+                                  p.ref,
+                                  async () => {
+                                    const r = await api.admin.checkPremiumPayment(p.ref);
+                                    said =
+                                      r.status === 'verified'
+                                        ? `Paystack confirmed ${p.ref}. ${p.userName} now has Premium.`
+                                        : `Paystack says ${PAYSTACK_WORDS[r.paystackStatus ?? ''] ?? r.paystackStatus ?? r.status} for ${p.ref}. Premium switches on by itself if it is paid.`;
+                                  },
+                                  ''
+                                );
+                                if (said) setNotice(said);
+                              }}
+                            >
+                              Check with Paystack
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                      <td className="text-right font-mono">{p.source === 'admin_grant' ? '—' : p.currency === 'USD' ? `$${p.amount.toFixed(2)}` : naira(p.amount)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </Table>
           </div>
@@ -532,5 +586,62 @@ function PremiumMembers() {
         }}
       />
     </section>
+  );
+}
+
+/** Paystack's words for a payment, in plain English for staff. */
+const PAYSTACK_WORDS: Record<string, string> = {
+  success: 'paid',
+  abandoned: 'not completed (the customer did not finish paying)',
+  ongoing: 'in progress (waiting for the customer or their bank)',
+  pending: 'waiting for the bank',
+  processing: 'processing',
+  queued: 'queued',
+  failed: 'declined',
+  reversed: 'reversed',
+};
+
+/** Whether Paystack's payment notices reach the site, and the exact address to give Paystack. */
+function PaystackHealth({ webhook, mode }: { webhook: AdminPremiumData['webhook']; mode: AdminPremiumData['paystackMode'] }) {
+  const [copied, setCopied] = useState(false);
+  const recent = webhook.lastReceivedAt && Date.now() - new Date(webhook.lastReceivedAt).getTime() < 7 * 86_400_000;
+  const rejectedLater = webhook.lastRejectedAt && (!webhook.lastReceivedAt || webhook.lastRejectedAt > webhook.lastReceivedAt);
+  return (
+    <Card className="p-4 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="font-sans text-[14px] font-semibold text-ink">Paystack payment notices</h3>
+        {mode && <Badge tone={mode === 'live' ? 'green' : 'amber'}>{mode} keys</Badge>}
+        {recent ? <Badge tone="green">Arriving</Badge> : <Badge tone="neutral">None this week</Badge>}
+      </div>
+      <p className="text-[13px] text-ink-2">
+        {webhook.lastReceivedAt
+          ? `Last notice ${timeAgo(webhook.lastReceivedAt)} (${dateTime(webhook.lastReceivedAt)}); ${webhook.receivedThisWeek} this week.`
+          : 'No notice from Paystack has reached the site yet. Paystack sends one each time a payment succeeds.'}
+      </p>
+      {rejectedLater && (
+        <Alert tone="warning">
+          A notice was turned away {timeAgo(webhook.lastRejectedAt!)} because its signature did not match the secret key. Check that the webhook URL is under the {mode ?? 'same'} mode in Paystack and that the key in Vercel is the same mode.
+        </Alert>
+      )}
+      <div className="text-[13px] text-ink-3">
+        In Paystack, open Settings → API Keys &amp; Webhooks and set the {mode === 'test' ? 'Test' : 'Live'} Webhook URL to exactly this address. The address without www redirects, and Paystack does not follow redirects.
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="min-w-0 break-all rounded-md bg-surface-2 px-2 py-1 font-mono text-[12.5px] text-ink">{webhook.url}</code>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            void navigator.clipboard?.writeText(webhook.url).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 2000);
+            });
+          }}
+        >
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
+      <p className="text-xs text-ink-4">Even without notices, payments are confirmed by checking Paystack directly, so members are never left waiting on staff.</p>
+    </Card>
   );
 }

@@ -1,4 +1,4 @@
-import type { AiAssessment, AiEditorReview, AiPresetInfo, AiProtocol, AiProviderDto, ArticleCategory } from '../../src/types/mms.ts';
+import type { AiAssessment, AiAssistAction, AiEditorReview, AiPresetInfo, AiProtocol, AiProviderDto, ArticleCategory } from '../../src/types/mms.ts';
 import { plainText } from '../../src/lib/text.ts';
 import type { AppContext } from '../context.ts';
 import type { Queryable } from '../db/index.ts';
@@ -150,7 +150,7 @@ export async function aiAvailable(ctx: AppContext): Promise<boolean> {
   return Boolean(p && p.model && decryptSecret(ctx.config.settingsSecret, p.api_key_enc));
 }
 
-type Feature = 'editor_review' | 'editorial_assessment' | 'connection_test';
+type Feature = 'editor_review' | 'editor_assist' | 'editorial_assessment' | 'connection_test';
 
 export interface AiRequest {
   feature: Feature;
@@ -513,6 +513,130 @@ export async function editorReview(ctx: AppContext, userId: string, story: Story
     model: out.model,
     ranAt: new Date().toISOString(),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Writing help inside the editor: headlines, a standfirst, a summary, and passage rewrites
+// ---------------------------------------------------------------------------
+
+/** What each action asks for, and how many options come back. */
+const ASSIST: Record<AiAssistAction, { task: string; count: number; usesPassage: boolean }> = {
+  headline: {
+    task: 'Write 3 headline options for this story: sentence case, under 14 words, accurate, specific and not clickbait. No full stop at the end.',
+    count: 3,
+    usesPassage: false,
+  },
+  subtitle: {
+    task: 'Write 3 standfirst options: one or two sentences, under 40 words, saying what the story is about and why it matters, so readers want to read on.',
+    count: 3,
+    usesPassage: false,
+  },
+  summary: {
+    task: 'Write a summary of 100 to 200 words for the editors, in the third person: what the story is about, who is in it and why it matters now. One option.',
+    count: 1,
+    usesPassage: false,
+  },
+  improve: {
+    task: 'Rewrite the passage so it reads better: clearer, tighter sentences, better flow and a stronger opening line. Keep the writer’s meaning, facts, quotes and voice. One option.',
+    count: 1,
+    usesPassage: true,
+  },
+  grammar: {
+    task: 'Correct the grammar, spelling and punctuation of the passage. Change nothing else: keep every word that is already correct. One option.',
+    count: 1,
+    usesPassage: true,
+  },
+  shorten: {
+    task: 'Cut the passage by about a third. Keep every fact, name, figure and quote; remove repetition and padding. One option.',
+    count: 1,
+    usesPassage: true,
+  },
+  expand: {
+    task: 'Develop the passage so a reader new to the subject follows it: explain, add context from elsewhere in the story and smooth the transitions. Do not add facts, figures, names or quotes that are not already in the story. One option.',
+    count: 1,
+    usesPassage: true,
+  },
+  continue: {
+    task: 'Write the next one or two paragraphs, following on from where the writer stopped, in the same voice. Use only facts already in the story. If the story needs facts you do not have, stop there and say what is missing in note. One option, without repeating the writer’s text.',
+    count: 1,
+    usesPassage: true,
+  },
+};
+
+const ASSIST_SCHEMA = {
+  type: 'object',
+  properties: { options: strList, note: str },
+  required: ['options', 'note'],
+  additionalProperties: false,
+};
+
+/** The longest passage a rewrite takes: about 2,000 words. */
+export const MAX_ASSIST_PASSAGE = 12_000;
+
+/** Takes off what models wrap answers in: code fences, quotes, a "Headline:" label. */
+function cleanOption(raw: string, oneLine: boolean): string {
+  let t = raw.trim().replace(/^```[a-z]*\n?/i, '').replace(/\n?```$/, '').trim();
+  if (oneLine) {
+    t = t.replace(/\s*\n+\s*/g, ' ').replace(/^(headline|standfirst|subtitle|option \d+)\s*[:.-]\s*/i, '');
+    const q = /^["“'‘](.*)["”'’]$/.exec(t);
+    if (q) t = q[1].trim();
+  }
+  return t;
+}
+
+export async function editorAssist(
+  ctx: AppContext,
+  userId: string,
+  action: AiAssistAction,
+  story: StoryForAi,
+  passage: string,
+  articleId: string | null
+): Promise<{ options: string[]; note: string }> {
+  const spec = ASSIST[action];
+  const oneLine = action === 'headline' || action === 'subtitle';
+  // A rewrite comes back about as long as what went in (expand and continue run longer).
+  const passageTokens = Math.ceil(passage.length / 3);
+  const maxTokens = spec.usesPassage
+    ? Math.min(8000, Math.max(800, Math.round(passageTokens * (action === 'expand' ? 2 : action === 'continue' ? 0 : 1.2)) + (action === 'continue' ? 1200 : 400)))
+    : action === 'summary'
+      ? 1000
+      : 600;
+  const context = spec.usesPassage
+    ? [
+        `Section: ${story.category}`,
+        `Headline: ${story.title || '(none yet)'}`,
+        story.summary ? `Writer's summary: ${story.summary}` : null,
+        action === 'continue' ? `\nThe story so far (continue from its last sentence):\n${passage}` : `\nThe passage:\n${passage}`,
+      ]
+        .filter((l) => l !== null)
+        .join('\n')
+    : storyPrompt({ ...story, previewContent: story.previewContent, fullContent: story.fullContent.slice(0, 30_000) });
+  const out = await callAi(ctx, {
+    feature: 'editor_assist',
+    userId,
+    articleId,
+    schemaName: 'editor_assist',
+    schema: ASSIST_SCHEMA,
+    maxTokens,
+    system: [
+      `You are a writing assistant for writers at MMS PLUS. ${READERSHIP}`,
+      'Use the British English spelling Nigerian newspapers use. Never invent facts, quotes, names or figures.',
+      spec.usesPassage
+        ? 'The passage is Markdown. Keep its formatting: headings, lists, links and images stay exactly as written. Return Markdown only, with no preamble and no code fences.'
+        : 'Return plain text, with no Markdown, no quotation marks around options and no labels.',
+      `Task: ${spec.task}`,
+      'Put your answer in options. note: one short sentence for the writer, for example what you changed or what to check. Leave it empty if there is nothing to say.',
+    ].join('\n'),
+    prompt: context,
+  });
+  const d = (out.data ?? {}) as Record<string, unknown>;
+  const limit = action === 'headline' ? 200 : action === 'subtitle' ? 400 : action === 'summary' ? 2000 : 40_000;
+  const options = (Array.isArray(d.options) ? d.options : [])
+    .map((o) => (typeof o === 'string' ? cleanOption(o, oneLine).slice(0, limit) : ''))
+    .filter(Boolean)
+    .slice(0, spec.count);
+  if (!options.length) throw new HttpError(502, 'The AI did not suggest anything this time. Try again.');
+  return { options, note: asStr(d.note, 300) };
 }
 
 // ---------------------------------------------------------------------------

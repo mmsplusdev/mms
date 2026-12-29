@@ -1,13 +1,25 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { AiAdminData, AiEditorReview } from '../../src/types/mms.ts';
-import { ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
+import type { AiAdminData, AiAssistResult, AiEditorReview } from '../../src/types/mms.ts';
+import { AI_ASSIST_ACTIONS, ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
 import { type AuthedRequest, requireAuth } from '../auth.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, clientIp, hashIp, makeId, parse } from '../http.ts';
-import { AI_PRESETS, type AiProviderRow, assessSubmission, checkBaseUrl, editorReview, listModels, presetFor, testProvider, toProviderDto } from '../services/ai.ts';
+import {
+  AI_PRESETS,
+  type AiProviderRow,
+  MAX_ASSIST_PASSAGE,
+  assessSubmission,
+  checkBaseUrl,
+  editorAssist,
+  editorReview,
+  listModels,
+  presetFor,
+  testProvider,
+  toProviderDto,
+} from '../services/ai.ts';
 import { audit, rateLimit } from '../services/guards.ts';
-import { aiUsedToday, premiumPlan, reconcilePremiumPayments } from '../services/premium.ts';
+import { aiUsedToday, assistDailyLimit, premiumPlan, reconcilePremiumPayments } from '../services/premium.ts';
 import { adminAreaGuard } from '../services/roles.ts';
 import { encryptSecret, decryptSecret, keyHint } from '../services/secrets.ts';
 import { getSettings, setSetting } from '../services/settings.ts';
@@ -33,9 +45,10 @@ export function createAiRouter(ctx: AppContext): Router {
   router.get('/admin/ai', async (_req, res) => {
     const settings = await getSettings(ctx.db);
     const providers = await ctx.db.query<AiProviderRow>('SELECT * FROM ai_providers ORDER BY is_active DESC, created_at');
-    const totals = await ctx.db.one<{ total: number; ok: number; reviews: number; assessments: number; input: number | string; output: number | string; today: number }>(
+    const totals = await ctx.db.one<{ total: number; ok: number; reviews: number; assists: number; assessments: number; input: number | string; output: number | string; today: number }>(
       `SELECT count(*)::int AS total, count(*) FILTER (WHERE ok)::int AS ok,
          count(*) FILTER (WHERE feature = 'editor_review')::int AS reviews,
+         count(*) FILTER (WHERE feature = 'editor_assist')::int AS assists,
          count(*) FILTER (WHERE feature = 'editorial_assessment')::int AS assessments,
          COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output,
          count(*) FILTER (WHERE created_at > date_trunc('day', now()))::int AS today
@@ -62,7 +75,7 @@ export function createAiRouter(ctx: AppContext): Router {
       plan: premiumPlan(settings),
       aiDailyLimit: settings.aiDailyLimit,
       usage: {
-        last30: { total: t.total, ok: t.ok, failed: t.total - t.ok, editorReviews: t.reviews, assessments: t.assessments, inputTokens: Number(t.input), outputTokens: Number(t.output) },
+        last30: { total: t.total, ok: t.ok, failed: t.total - t.ok, editorReviews: t.reviews, assists: t.assists, assessments: t.assessments, inputTokens: Number(t.input), outputTokens: Number(t.output) },
         today: t.today,
       },
       recent: recent.map((r) => ({
@@ -244,20 +257,28 @@ export function createAiRouter(ctx: AppContext): Router {
     tags: z.array(z.string().max(60)).max(20).default([]),
   });
 
-  router.post('/creator/ai/review', requireAuth, async (req: AuthedRequest, res) => {
+  /** Writers only, and Premium only. Someone who has just paid is checked with Paystack before being turned away. */
+  const premiumWriter = async (req: AuthedRequest, what: string) => {
     const user = req.authUser!;
-    if (!['creator', 'publisher', 'admin'].includes(user.role)) throw new HttpError(403, 'The AI Editor is for writers. Start creating first.');
-    // Someone who has just paid may not be confirmed yet: ask Paystack before turning them away.
+    if (!['creator', 'publisher', 'admin'].includes(user.role)) throw new HttpError(403, `${what} is for writers. Start creating first.`);
     if (!user.premium && !(await reconcilePremiumPayments(ctx, { userId: user.id, limit: 2 })).verified) {
-      throw new HttpError(402, 'The AI Editor comes with Premium. Upgrade to use it.', { needsPremium: true });
+      throw new HttpError(402, `${what} comes with Premium. Upgrade to use it.`, { needsPremium: true });
     }
+    return user;
+  };
+  const ownStory = async (articleId: string | null | undefined, userId: string) => {
+    if (!articleId) return;
+    const own = await ctx.db.one<{ author_id: string }>('SELECT author_id FROM articles WHERE id = $1', [articleId]);
+    if (!own || own.author_id !== userId) throw new HttpError(404, 'Story not found.');
+  };
+  const wordsIn = (t: string) => t.trim().split(/\s+/).filter(Boolean).length;
+
+  router.post('/creator/ai/review', requireAuth, async (req: AuthedRequest, res) => {
+    const user = await premiumWriter(req, 'The AI Editor');
     const body = parse(storyBody, req.body);
-    const words = `${body.previewContent} ${body.fullContent}`.trim().split(/\s+/).filter(Boolean).length;
+    const words = wordsIn(`${body.previewContent} ${body.fullContent}`);
     if (words < 60) throw new HttpError(400, 'Write at least 60 words before asking the AI Editor for a review.');
-    if (body.articleId) {
-      const own = await ctx.db.one<{ author_id: string }>('SELECT author_id FROM articles WHERE id = $1', [body.articleId]);
-      if (!own || own.author_id !== user.id) throw new HttpError(404, 'Story not found.');
-    }
+    await ownStory(body.articleId, user.id);
     const settings = await getSettings(ctx.db);
     const used = await aiUsedToday(ctx.db, user.id);
     if (used >= settings.aiDailyLimit) throw new HttpError(429, `You have used today’s ${settings.aiDailyLimit} AI Editor reviews. They reset at midnight.`);
@@ -265,6 +286,38 @@ export function createAiRouter(ctx: AppContext): Router {
     const review = await editorReview(ctx, user.id, body, body.articleId ?? null);
     const result: AiEditorReview = { ...review, remainingToday: Math.max(0, settings.aiDailyLimit - used - 1) };
     res.json({ review: result });
+  });
+
+  /**
+   * Writing help beside the fields: headline, standfirst and summary ideas from the story,
+   * or a rewrite of a passage (the selection, or the whole box). The writer decides what to keep.
+   */
+  router.post('/creator/ai/assist', requireAuth, async (req: AuthedRequest, res) => {
+    const user = await premiumWriter(req, 'AI writing help');
+    const body = parse(
+      storyBody.extend({
+        action: z.enum(AI_ASSIST_ACTIONS),
+        /** The passage to rewrite; for continue, the text before the cursor. */
+        passage: z.string().max(400_000).default(''),
+      }),
+      req.body
+    );
+    let passage = body.passage.trim();
+    if (['headline', 'subtitle', 'summary'].includes(body.action)) {
+      if (wordsIn(`${body.previewContent} ${body.fullContent}`) < 40) throw new HttpError(400, 'Write at least 40 words of your story first, so the AI has something to work from.');
+    } else {
+      if (wordsIn(passage) < 3) throw new HttpError(400, body.action === 'continue' ? 'Write the opening of this part first, then ask the AI to continue it.' : 'Select the passage you want help with, or write a few sentences first.');
+      if (body.action === 'continue') passage = passage.slice(-MAX_ASSIST_PASSAGE);
+      else if (passage.length > MAX_ASSIST_PASSAGE) throw new HttpError(400, 'That passage is too long for one go. Select up to about 2,000 words and try again.');
+    }
+    await ownStory(body.articleId, user.id);
+    const allowance = assistDailyLimit((await getSettings(ctx.db)).aiDailyLimit);
+    const used = await aiUsedToday(ctx.db, user.id, 'editor_assist');
+    if (used >= allowance) throw new HttpError(429, `You have used today’s ${allowance} AI writing helps. They reset at midnight.`);
+    await rateLimit(ctx.db, `ai-assist:${user.id}`, 30, 10 * 60);
+    const out = await editorAssist(ctx, user.id, body.action, body, passage, body.articleId ?? null);
+    const result: AiAssistResult = { action: body.action, ...out, remainingToday: Math.max(0, allowance - used - 1) };
+    res.json({ assist: result });
   });
 
   return router;

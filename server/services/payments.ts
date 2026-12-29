@@ -3,7 +3,7 @@ import type { AppContext } from '../context.ts';
 import type { Queryable } from '../db/index.ts';
 import { HttpError, makeId, makeRef, naira } from '../http.ts';
 import { recordFraudSignals } from './guards.ts';
-import type { PaystackChannel, PaystackTransaction } from './paystack.ts';
+import { coversPrice, type PaystackChannel, type PaystackTransaction } from './paystack.ts';
 import { emailUser, lagosDate } from './mailer.ts';
 import { getSettings } from './settings.ts';
 import { getWalletSummary, grantVerifiedPayment, type GrantResult, type PaymentRow } from './wallet.ts';
@@ -126,7 +126,7 @@ export async function settlePayment(ctx: AppContext, reference: string, expectUs
     }
 
     if (gateway.status === 'success') {
-      if (gateway.amount !== payment.amount_kobo || gateway.currency !== 'NGN') {
+      if (!coversPrice(gateway, Number(payment.amount_kobo), 'NGN')) {
         // Raise the alert once, not on every retry of the same reference.
         if (payment.status === 'failed' && payment.failure_reason?.startsWith('Amount mismatch')) {
           return { status: 'failed' as const, grant: { alreadyVerified: false } as GrantResult, payment };

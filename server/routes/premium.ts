@@ -8,6 +8,8 @@ import { audit, rateLimit } from '../services/guards.ts';
 import { emailUser, lagosDate } from '../services/mailer.ts';
 import { notify } from '../services/notify.ts';
 import { extendPremium, formatMoney, isActive, premiumPlan, premiumPrice, premiumView, type PremiumPaymentRow, reconcilePremiumPayments, settlePremiumPayment, toPremiumPaymentDto } from '../services/premium.ts';
+import { OFFICIAL_DOMAIN } from '../../src/lib/walletEngine.ts';
+import { checkPaystackKeys } from '../services/paystack.ts';
 import { adminAreaGuard, hasPermission, requirePermission } from '../services/roles.ts';
 import { getSettings } from '../services/settings.ts';
 
@@ -154,9 +156,13 @@ export function createPremiumRouter(ctx: AppContext): Router {
   // ------------------------------------------------------------ staff
   router.use('/admin', adminAreaGuard);
 
-  router.get('/admin/premium', async (_req, res) => {
+  router.get('/admin/premium', async (req, res) => {
     // Anything still waiting is checked with Paystack first, so staff never confirm payments by hand.
     await reconcilePremiumPayments(ctx, { limit: 5 });
+    const hooks = (await ctx.db.one<{ last: string | null; week: number }>(
+      "SELECT max(received_at) AS last, count(*) FILTER (WHERE received_at > now() - interval '7 days')::int AS week FROM webhook_events WHERE provider = 'paystack'"
+    ))!;
+    const rejected = await ctx.db.one<{ value: string }>("SELECT value FROM admin_settings WHERE key = 'paystack_webhook_rejected_at'");
     const settings = await getSettings(ctx.db);
     const totals = (await ctx.db.one<{
       active: number;
@@ -195,13 +201,44 @@ export function createPremiumRouter(ctx: AppContext): Router {
         last30Usd: Number(totals.usd30) / 100,
       },
       members: members.map((m) => ({ userId: m.id, name: m.name, email: m.email, role: m.role, until: new Date(m.premium_until).toISOString(), since: m.since })),
-      payments: payments.map((p) => ({ ...toPremiumPaymentDto(p), userName: p.user_name, userEmail: p.user_email })),
+      payments: payments.map((p) => ({
+        ...toPremiumPaymentDto(p),
+        userName: p.user_name,
+        userEmail: p.user_email,
+        failureReason: p.failure_reason ?? null,
+        paystackStatus: p.gateway_status ?? null,
+        paystackMessage: p.gateway_message ?? null,
+        checkedAt: p.checked_at ? new Date(p.checked_at).toISOString() : null,
+      })),
+      webhook: {
+        // The www address: the bare domain redirects, and Paystack does not follow redirects.
+        url: `${ctx.config.isProduction ? OFFICIAL_DOMAIN : `${req.protocol}://${req.get('host')}`}/api/webhooks/paystack`,
+        lastReceivedAt: hooks.last ? new Date(hooks.last).toISOString() : null,
+        receivedThisWeek: hooks.week,
+        lastRejectedAt: rejected?.value ?? null,
+      },
+      paystackMode: ctx.paystack.configured ? checkPaystackKeys(ctx.config.paystackSecretKey, ctx.config.paystackPublicKey).mode : null,
     };
     res.json(data);
   });
 
   const log = (req: AuthedRequest, action: string, targetId: string, details: Record<string, unknown>) =>
     audit(ctx.db, { adminId: req.authUser!.id, action, targetType: 'user', targetId, details, ipHash: hashIp(clientIp(req), ctx.config.ipHashSalt) });
+
+  /** Asks Paystack about one payment now and applies the answer: confirms it if Paystack says it was paid. */
+  router.post('/admin/premium/payments/:ref/check', requirePermission('finance'), async (req: AuthedRequest, res) => {
+    const ref = String(req.params.ref);
+    const row = await ctx.db.one<{ source: string }>('SELECT source FROM premium_payments WHERE payment_ref = $1', [ref]);
+    if (!row) throw new HttpError(404, 'Payment not found.');
+    if (row.source !== 'paystack') throw new HttpError(400, 'This was given by an admin; there is nothing to check with Paystack.');
+    const result = await settlePremiumPayment(ctx, ref);
+    const after = (await ctx.db.one<{ gateway_status: string | null; gateway_message: string | null }>(
+      'SELECT gateway_status, gateway_message FROM premium_payments WHERE payment_ref = $1',
+      [ref]
+    ))!;
+    await log(req, 'premium.check', ref, { status: result.status, paystack: after.gateway_status });
+    res.json({ ...result, paystackStatus: after.gateway_status, paystackMessage: after.gateway_message });
+  });
 
   /**
    * Verifies someone, or adds months to their verification: complimentary Premium for partners,
