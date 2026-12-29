@@ -835,29 +835,39 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
       );
       INSERT INTO ad_business_categories (id, label, sort_order) VALUES
-        ('banking-finance', 'Banking, finance and fintech', 10),
-        ('insurance', 'Insurance and risk management', 20),
-        ('energy', 'Oil, gas and energy', 30),
-        ('power-renewables', 'Power and renewables', 40),
-        ('shipping', 'Shipping lines and agencies', 50),
-        ('ports-terminals', 'Ports, terminals and marine services', 60),
-        ('logistics', 'Freight, logistics and haulage', 70),
-        ('customs', 'Customs brokerage and clearing', 80),
-        ('aviation', 'Aviation and aerospace', 90),
-        ('infrastructure', 'Construction and infrastructure', 100),
-        ('real-estate', 'Real estate and property', 110),
-        ('manufacturing', 'Manufacturing and industry', 120),
-        ('agriculture', 'Agriculture and food', 130),
-        ('technology', 'Technology and telecoms', 140),
-        ('professional', 'Legal, audit and consulting', 150),
-        ('education', 'Education and training', 160),
-        ('health', 'Health and pharmaceuticals', 170),
-        ('retail', 'Retail and consumer goods', 180),
-        ('hospitality', 'Hospitality, travel and tourism', 190),
-        ('media', 'Media, marketing and events', 200),
-        ('government', 'Government, regulators and agencies', 210),
-        ('ngo', 'Non-profits and development', 220),
-        ('sports', 'Sports and entertainment', 230);
+        ('marine', 'Marine and Blue Economy', 10),
+        ('offshore', 'Offshore services', 20),
+        ('logistics', 'Logistics and haulage', 30),
+        ('aviation', 'Aviation', 40),
+        ('trade', 'Import, export and trade', 50),
+        ('manufacturing', 'Manufacturing', 60),
+        ('agriculture', 'Agriculture and fisheries', 70),
+        ('energy', 'Energy, oil and gas', 80),
+        ('banking', 'Banking and finance', 90),
+        ('insurance', 'Insurance', 100),
+        ('legal', 'Legal services', 110),
+        ('consulting', 'Consulting and professional services', 120),
+        ('ict', 'ICT and telecommunications', 130),
+        ('media', 'Media and publishing', 140),
+        ('entertainment', 'Entertainment and lifestyle', 150),
+        ('events', 'Events and training', 160),
+        ('education', 'Education and research', 170),
+        ('health', 'Health', 180),
+        ('environment', 'Environment and climate', 190),
+        ('government', 'Government or regulator', 200),
+        ('diplomacy', 'Foreign policy and diplomacy', 210),
+        ('security', 'Security and defence', 220),
+        ('human-rights', 'Human rights', 230),
+        ('ngo', 'NGO and civil society', 240);
+      -- Businesses that signed up with the earlier fixed list move to the nearest category.
+      UPDATE ad_accounts SET category = CASE category
+          WHEN 'Shipping line or agency' THEN 'Marine and Blue Economy'
+          WHEN 'Terminal or port services' THEN 'Marine and Blue Economy'
+          WHEN 'Freight forwarding' THEN 'Logistics and haulage'
+          WHEN 'Customs brokerage' THEN 'Import, export and trade'
+          WHEN 'Energy' THEN 'Energy, oil and gas'
+          ELSE category END
+        WHERE kind = 'business';
 
       -- An advertiser asks for unused balance back; finance pays it and records the reference.
       CREATE TABLE ad_refund_requests (

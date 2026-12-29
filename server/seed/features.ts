@@ -253,10 +253,10 @@ export async function seedDocumentFeatures(db: Db, passwordHash: string): Promis
     // Advertising: a verified business with a running ad, and a creator promotion.
     await q.query(
       `INSERT INTO ad_accounts (id, owner_id, kind, business_name, category, website, phone, registration_number, address, verification_status, verified_at, verified_by, terms_accepted_at, balance_kobo)
-       VALUES ('adb-harbourline', 'usr-ads-harbourline', 'business', 'Harbourline Logistics', 'Freight forwarding', 'https://example.com/harbourline', '+234 800 000 0000',
+       VALUES ('adb-harbourline', 'usr-ads-harbourline', 'business', 'Harbourline Logistics', 'Logistics and haulage', 'https://example.com/harbourline', '+234 800 000 0000',
                'RC 1234567', '12 Wharf Road, Apapa, Lagos', 'verified', now() - interval '20 days', 'usr-editor-kelechi', now() - interval '21 days', 0),
               ('adb-creator-chidi', 'usr-creator-chidi', 'creator', '', '', '', '', '', '', 'verified', now() - interval '10 days', NULL, now() - interval '10 days', 0),
-              ('adb-pending-coastal', 'usr-corp-1', 'business', 'Atlantic Maritime Group', 'Shipping agency', 'https://example.com/atlantic', '+234 800 000 0001',
+              ('adb-pending-coastal', 'usr-corp-1', 'business', 'Atlantic Maritime Group', 'Marine and Blue Economy', 'https://example.com/atlantic', '+234 800 000 0001',
                'RC 7654321', '3 Marina, Lagos Island', 'pending', NULL, NULL, now() - interval '1 day', 0)`
     );
     const ledger = (account: string, type: string, amount: number, balanceAfter: number, ref: string, desc: string, campaign: string | null, at: string) =>

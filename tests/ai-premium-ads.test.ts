@@ -232,7 +232,7 @@ describe('business sign-up and verification', () => {
 
   const business = {
     businessName: 'Harbour Freight Ltd',
-    category: 'Shipping lines and agencies',
+    category: 'Marine and Blue Economy',
     website: 'harbourfreight.ng',
     phone: '0803 123 4567',
     businessEmail: 'ads@harbourfreight.ng',
@@ -249,6 +249,8 @@ describe('business sign-up and verification', () => {
     const amaka = await as('reader@mmsplus.ng');
     const categories = (await amaka.get('/api/ads/categories')).json.categories.map((c: { label: string }) => c.label);
     assert.ok(categories.includes(business.category), `seeded categories include ${business.category}`);
+    assert.equal(categories.length, 24, 'the agreed list of 24, with Other added by the form');
+    assert.deepEqual(categories.slice(0, 3), ['Marine and Blue Economy', 'Offshore services', 'Logistics and haulage']);
 
     const badSite = await amaka.post('/api/ads/accounts', { ...business, website: 'harbourfreight' });
     assert.equal(badSite.status, 400);
@@ -324,9 +326,9 @@ describe('business sign-up and verification', () => {
     const used = list.find((c: { label: string }) => c.label === business.category);
     assert.ok(used.accounts >= 1);
     assert.equal((await editor.delete(`/api/admin/ad-categories/${used.id}`)).status, 409);
-    await editor.patch(`/api/admin/ad-categories/${used.id}`, { label: 'Shipping lines, agencies and freight' });
+    await editor.patch(`/api/admin/ad-categories/${used.id}`, { label: 'Marine, blue economy and shipping' });
     const acct = (await (await as('reader@mmsplus.ng')).get('/api/ads/accounts')).json.accounts.find((a: { id: string }) => a.id === accountId);
-    assert.equal(acct.category, 'Shipping lines, agencies and freight', 'businesses keep their category under its new name');
+    assert.equal(acct.category, 'Marine, blue economy and shipping', 'businesses keep their category under its new name');
   });
 });
 
