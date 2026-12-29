@@ -10,7 +10,7 @@ import { getAccountRoleDisplay } from '../lib/walletEngine.ts';
 import { isPublisherRole, useSession } from '../lib/session.tsx';
 
 export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onToggleTheme: () => void }) {
-  const { user, wallet, settings, loading, openAuth, openBuyCredits, signOut } = useSession();
+  const { user, wallet, settings, loading, openAuth, openBuyCredits, signOut, startCreating } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -101,7 +101,7 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                 <Link to="/#how-it-works" className="px-3 py-2 text-[14px] font-medium text-ink-2 hover:text-ink rounded-md hover:bg-surface-2/70">
                   How it works
                 </Link>
-                <button type="button" onClick={() => openAuth('register', 'creator')} className="px-3 py-2 text-[14px] font-medium text-ink-2 hover:text-ink rounded-md hover:bg-surface-2/70 cursor-pointer">
+                <button type="button" onClick={() => startCreating()} className="px-3 py-2 text-[14px] font-medium text-ink-2 hover:text-ink rounded-md hover:bg-surface-2/70 cursor-pointer">
                   Write for us
                 </button>
               </>
@@ -204,6 +204,9 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                       </div>
                     )}
                     <div className="p-1.5">
+                      {!isPublisherRole(user.role) && (
+                        <MenuItem icon={PenTool} label="Start creating" onClick={() => { setMenuOpen(false); startCreating(); }} />
+                      )}
                       {extra.map((x) => (
                         <MenuItem key={x.to} icon={x.icon} label={x.label} onClick={() => { setMenuOpen(false); navigate(x.to); }} />
                       ))}
@@ -263,6 +266,9 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                 ))}
                 {user ? (
                   <>
+                    {!isPublisherRole(user.role) && (
+                      <MobileItem icon={PenTool} label="Start creating" onClick={() => { setMobileOpen(false); startCreating(); }} />
+                    )}
                     {extra.map((x) => (
                       <MobileItem key={x.to} icon={x.icon} label={x.label} onClick={() => navigate(x.to)} />
                     ))}
@@ -276,7 +282,7 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                       <Coins className="w-[18px] h-[18px] text-ink-3" />
                       How it works
                     </Link>
-                    <MobileItem icon={PenTool} label="Write for MMS PLUS" onClick={() => { setMobileOpen(false); openAuth('register', 'creator'); }} />
+                    <MobileItem icon={PenTool} label="Start creating" onClick={() => { setMobileOpen(false); startCreating(); }} />
                     <MobileItem icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light mode' : 'Dark mode'} onClick={onToggleTheme} />
                     <div className="grid grid-cols-2 gap-2 pt-3">
                       <Button variant="secondary" onClick={() => { setMobileOpen(false); openAuth('login'); }}>

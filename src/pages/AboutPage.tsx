@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { ArrowRight, BookOpen, Megaphone, PenTool } from 'lucide-react';
 import { Button, buttonClass } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
@@ -17,8 +17,7 @@ const PLATFORM_PCT = 100 - CREATOR_PCT;
 
 export function AboutPage() {
   useDocumentTitle('About us');
-  const { user, settings, openAuth, openBuyCredits } = useSession();
-  const navigate = useNavigate();
+  const { user, settings, openAuth, openBuyCredits, startCreating: start } = useSession();
   const [packages, setPackages] = useState<CreditPackage[] | null>(null);
   useEffect(() => {
     let live = true;
@@ -32,7 +31,7 @@ export function AboutPage() {
   }, []);
 
   const writer = isPublisherRole(user?.role);
-  const startCreating = () => (writer ? navigate('/studio') : openAuth('register', 'creator'));
+  const startCreating = () => start();
 
   return (
     <>

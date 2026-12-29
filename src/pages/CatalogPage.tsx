@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { ArrowRight, BookOpenCheck, Coins, Gift, Hash, Landmark, RotateCcw, Search, Users, X } from 'lucide-react';
+import { ArrowRight, BookOpenCheck, Coins, Gift, Hash, Landmark, PenTool, RotateCcw, Search, Users, X } from 'lucide-react';
 import { ArticleCard } from '../components/ArticleCard.tsx';
 import { SponsoredSlot } from '../components/story/Engagement.tsx';
 import { HeroFrontPage } from '../components/art/HeroFrontPage.tsx';
@@ -12,7 +12,7 @@ import { getCategoryTheme } from '../lib/categoryTheme.ts';
 import { COVERAGE_AREAS, coverageLabel } from '../lib/coverage.ts';
 import { greeting, longDate, naira } from '../lib/format.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
-import { useSession } from '../lib/session.tsx';
+import { isPublisherRole, useSession } from '../lib/session.tsx';
 import { CREATOR_REVENUE_SHARE } from '../lib/walletEngine.ts';
 import { ARTICLE_CATEGORIES, CONTENT_TYPES, type ArticleCategory, type ArticleSummary, type ContentType } from '../types/mms.ts';
 
@@ -111,10 +111,10 @@ export function CatalogPage() {
             </div>
           </Alert>
         )}
-        {user && wallet?.isExhausted && (
-          <Alert tone="warning" className="mt-8">
+        {user && wallet?.isExhausted && !isPublisherRole(user.role) && (
+          <Alert tone="info" className="mt-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span>Your reading credits have run out. Top up to keep unlocking stories. Previews stay free.</span>
+              <span>Your wallet has 0 credits. Top up to unlock full stories. Every story’s preview is free.</span>
               <Button size="sm" variant="gold" onClick={openBuyCredits}>
                 Buy credits
               </Button>
@@ -300,7 +300,7 @@ function Chip({ active, onClick, children, dot, small = false }: { active: boole
 }
 
 function Hero() {
-  const { openAuth, settings } = useSession();
+  const { startCreating, settings } = useSession();
   // The lead story in the illustration is a special report, priced as the admin set it.
   const storyCredits = settings?.categoryCredits['Special reports'] ?? 20;
   const writerShare = Math.round(storyCredits * (settings?.creditValueNaira ?? 10) * CREATOR_REVENUE_SHARE);
@@ -326,7 +326,7 @@ function Hero() {
           </p>
           <div className="mt-9 text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-3 dark:text-mist/80">Create and Monetize</div>
           <div className="mt-3 flex flex-wrap gap-3">
-            <Button variant="gold" size="lg" onClick={() => openAuth('register', 'creator')}>
+            <Button variant="gold" size="lg" onClick={() => startCreating()}>
               Start Creating
               <ArrowRight className="w-4 h-4" />
             </Button>
@@ -377,8 +377,9 @@ function FactStrip({ minCredits, creditValue }: { minCredits: number | null; cre
 }
 
 function Greeting() {
-  const { user, wallet, settings, openBuyCredits } = useSession();
+  const { user, wallet, settings, openBuyCredits, startCreating } = useSession();
   if (!user) return null;
+  const creator = isPublisherRole(user.role);
   const first = user.name.replace(/^(dr|mr|mrs|ms|engr|prof|capt)\.?\s+/i, '').split(/\s+/)[0];
   const value = settings?.creditValueNaira ?? 10;
   return (
@@ -389,9 +390,25 @@ function Greeting() {
           <h1 className="mt-3 text-[34px] sm:text-[44px] leading-[1.02] font-normal tracking-[-0.02em]">
             {greeting()}, <em className="text-brass-ink">{first}</em>.
           </h1>
-          <p className="mt-2 text-[15px] text-ink-2">Here is what’s new on the waterfront.</p>
+          <p className="mt-2 text-[15px] text-ink-2">Here is what’s new on MMS PLUS.</p>
         </div>
-        {wallet && (
+        {creator ? (
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-xl border border-line bg-canvas/60 pl-5 pr-3 py-3">
+            <div>
+              <div className="text-xs text-ink-3">Creator studio</div>
+              <div className="mt-0.5 text-[15px] font-semibold text-ink">Write, publish and earn</div>
+            </div>
+            <div className="flex gap-2">
+              <Link to="/studio" className={buttonClass('secondary', 'sm')}>
+                Studio
+              </Link>
+              <Link to="/studio/articles/new" className={buttonClass('gold', 'sm')}>
+                <PenTool className="w-3.5 h-3.5" /> Write a story
+              </Link>
+            </div>
+          </div>
+        ) : wallet && (
+          <div>
           <div className="flex items-center gap-5 rounded-xl border border-line bg-canvas/60 pl-5 pr-3 py-3">
             <div>
               <div className="text-xs text-ink-3">Reading balance</div>
@@ -408,6 +425,14 @@ function Greeting() {
                 Top up
               </Button>
             </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => startCreating()}
+            className="mt-2.5 inline-flex items-center gap-1.5 text-[13.5px] font-medium text-brass-ink hover:text-ink cursor-pointer"
+          >
+            <PenTool className="w-3.5 h-3.5" /> Want to write? Start creating <ArrowRight className="w-3.5 h-3.5" />
+          </button>
           </div>
         )}
       </div>
@@ -582,7 +607,7 @@ function HowItWorks() {
 }
 
 function WritersBand() {
-  const { openAuth, settings } = useSession();
+  const { startCreating, settings } = useSession();
   const exampleCredits = settings?.categoryCredits['Research/business intelligence'] ?? 20;
   const gross = exampleCredits * (settings?.creditValueNaira ?? 10);
   return (
@@ -611,8 +636,8 @@ function WritersBand() {
             ))}
           </ul>
           <div className="mt-9">
-            <Button variant="gold" size="lg" onClick={() => openAuth('register', 'creator')}>
-              Apply to write
+            <Button variant="gold" size="lg" onClick={() => startCreating()}>
+              Start creating
               <ArrowRight className="w-4 h-4" />
             </Button>
           </div>

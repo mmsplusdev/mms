@@ -1,20 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { BookOpen, Building2, Check, PenTool } from 'lucide-react';
 import { BrandLogo, BrandMark } from './brand/Logo.tsx';
 import { api } from '../lib/api.ts';
 import { naira } from '../lib/format.ts';
-import { useSession } from '../lib/session.tsx';
+import { isPublisherRole, useSession } from '../lib/session.tsx';
 import { Alert, Button, errorMessage, Field, Input, Modal } from './ui.tsx';
 
 const ROLES = [
-  { id: 'reader', label: 'Reader', icon: BookOpen, blurb: 'Unlock stories' },
-  { id: 'creator', label: 'Creator', icon: PenTool, blurb: 'Write and earn' },
-  { id: 'publisher', label: 'Publisher', icon: Building2, blurb: 'As an organisation' },
+  { id: 'reader', label: 'Read', icon: BookOpen, blurb: 'Unlock stories' },
+  { id: 'creator', label: 'Write & earn', icon: PenTool, blurb: 'As myself' },
+  { id: 'publisher', label: 'Publish', icon: Building2, blurb: 'As an organisation' },
 ] as const;
 
 export function AuthModal() {
-  const { auth, closeAuth, applySession, settings, pendingInvite } = useSession();
+  const { auth, closeAuth, applySession, settings, pendingInvite, openSwitch } = useSession();
+  const navigate = useNavigate();
   const [mode, setMode] = useState(auth.mode);
   const [role, setRole] = useState<(typeof ROLES)[number]['id']>(auth.role);
   const [name, setName] = useState('');
@@ -45,6 +46,12 @@ export function AuthModal() {
       if (mode === 'register') window.sessionStorage.removeItem('mms_ref');
       setPassword('');
       closeAuth();
+      // Someone who came to create goes to the studio, or is offered the switch if their account reads only.
+      const creating = mode === 'register' ? role !== 'reader' : auth.intent === 'create';
+      if (creating) {
+        if (isPublisherRole(session.user?.role)) navigate(mode === 'register' ? '/studio?welcome=1' : '/studio');
+        else openSwitch(auth.role === 'publisher' ? 'publisher' : 'creator');
+      }
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -63,12 +70,16 @@ export function AuthModal() {
         }
       : writer
         ? {
-            title: 'Your expertise, paid by the read.',
-            body: 'Publish for people who work in shipping and trade.',
-            points: ['Keep 80% of every paid read', `Payouts every ${settings?.withdrawalDay ?? 'Thursday'} to a Nigerian bank`, 'Editors review every story before it goes live'],
+            title: 'Your voice has value. Get paid for it.',
+            body: 'Publish news, investigations, research, opinion and video, and earn from every verified read.',
+            points: [
+              'Keep 80% of every paid read',
+              `Payouts every ${settings?.withdrawalDay ?? 'Thursday'} to a Nigerian bank`,
+              'Your studio opens as soon as you sign up',
+            ],
           }
         : {
-            title: 'Read what moves the trade.',
+            title: 'Stories worth paying for.',
             body: 'Pay only for the stories you need. No subscription.',
             points: [
               'A free preview on every story',
@@ -99,7 +110,7 @@ export function AuthModal() {
               ))}
             </ul>
           </div>
-          <p className="relative mt-12 text-[12.5px] text-mist/80">Maritime, trade and business intelligence from West Africa.</p>
+          <p className="relative mt-12 text-[12.5px] text-mist/80">Journalism, research and expert opinion from Nigeria and Africa.</p>
         </div>
 
         {/* Form */}
@@ -131,7 +142,9 @@ export function AuthModal() {
           <form onSubmit={submit} className="mt-6 space-y-4">
             {mode === 'register' && (
               <>
-                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Account type">
+                <div>
+                <div className="text-[13px] font-medium text-ink-2 mb-2">I want to</div>
+                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="I want to">
                   {ROLES.map((r) => (
                     <button
                       key={r.id}
@@ -148,6 +161,10 @@ export function AuthModal() {
                       <div className="text-[11.5px] leading-tight text-ink-3">{r.blurb}</div>
                     </button>
                   ))}
+                </div>
+                <p className="mt-2 text-[12px] text-ink-3">
+                  {role === 'reader' ? 'Want to write later? You can start creating from any account.' : 'Your creator studio opens as soon as you sign up.'}
+                </p>
                 </div>
                 <Field label={role === 'publisher' ? 'Organisation name' : 'Full name'}>
                   {(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required minLength={2} />}

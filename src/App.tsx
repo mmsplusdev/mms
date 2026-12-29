@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Outlet, Route, Routes, useLocation } from 'react-r
 import { MailWarning } from 'lucide-react';
 import { AuthModal } from './components/AuthModal.tsx';
 import { BuyCreditsModal } from './components/BuyCreditsModal.tsx';
+import { StartCreatingModal } from './components/StartCreatingModal.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { BrandLogo, BrandMark } from './components/brand/Logo.tsx';
 import { Button, buttonClass, EmptyState, Page, Spinner } from './components/ui.tsx';
@@ -128,12 +129,13 @@ function Layout() {
       <Footer />
       <AuthModal />
       <BuyCreditsModal />
+      <StartCreatingModal />
     </div>
   );
 }
 
 function RequireAuth({ roles, staff = false }: { roles?: UserRole[]; staff?: boolean }) {
-  const { user, loading, openAuth } = useSession();
+  const { user, loading, openAuth, startCreating } = useSession();
   if (loading) return <Page><Spinner /></Page>;
   if (!user) {
     return (
@@ -166,10 +168,18 @@ function RequireAuth({ roles, staff = false }: { roles?: UserRole[]; staff?: boo
     return (
       <Page narrow>
         <EmptyState
-          title={adminOnly ? 'For the MMS PLUS team' : 'For creators and publishers'}
-          action={!isPublisherRole(user.role) && !adminOnly ? <Link to="/account" className={buttonClass('secondary')}>Account settings</Link> : undefined}
+          title={adminOnly ? 'For the MMS PLUS team' : 'Start creating to open your studio'}
+          action={
+            !isPublisherRole(user.role) && !adminOnly ? (
+              <Button variant="gold" onClick={() => startCreating()}>
+                Start creating
+              </Button>
+            ) : undefined
+          }
         >
-          {adminOnly ? 'This area is only open to platform administrators.' : 'Sign up as a creator or publisher to write for MMS PLUS, or ask the team to switch your existing reader account.'}
+          {adminOnly
+            ? 'This area is only open to platform administrators.'
+            : 'Your account is set up for reading. Switch it to a creator account in one step to write, upload videos and earn. Your wallet and library stay as they are.'}
         </EmptyState>
       </Page>
     );
@@ -212,7 +222,7 @@ function VerifyEmailBanner() {
 }
 
 function Footer() {
-  const { user, openAuth, openBuyCredits, settings } = useSession();
+  const { user, startCreating, openBuyCredits, settings } = useSession();
   const year = new Date().getFullYear();
   const writer = isPublisherRole(user?.role);
   const linkClass = 'text-[14px] text-mist hover:text-paper transition-colors';
@@ -262,7 +272,7 @@ function Footer() {
               Creator studio
             </Link>
           ) : (
-            <button type="button" onClick={() => openAuth('register', 'creator')} className={`${linkClass} text-left cursor-pointer`}>
+            <button type="button" onClick={() => startCreating()} className={`${linkClass} text-left cursor-pointer`}>
               Write for MMS PLUS
             </button>
           )}

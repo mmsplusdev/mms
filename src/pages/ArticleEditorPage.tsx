@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ArrowDown, ArrowUp, ChevronLeft, ExternalLink, FileText, Film, Image as ImageIcon, Lock, Newspaper, Trash2, Unlock, X } from 'lucide-react';
 import { CoverArt } from '../components/art/CoverArt.tsx';
 import { CategoryLabel } from '../components/ArticleCard.tsx';
@@ -42,7 +42,12 @@ export function ArticleEditorPage() {
   useDocumentTitle(isNew ? 'New story' : 'Edit story');
   const navigate = useNavigate();
   const { user, settings } = useSession();
-  const [form, setForm] = useState(EMPTY);
+  const [params] = useSearchParams();
+  // /studio/articles/new?type=video opens the editor with that format already chosen.
+  const [form, setForm] = useState(() => {
+    const type = params.get('type');
+    return CONTENT_TYPES.some((t) => t.id === type) ? { ...EMPTY, contentType: type as ContentType } : EMPTY;
+  });
   const [existing, setExisting] = useState<EditableArticle | null>(null);
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState<'draft' | 'submit' | null>(null);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
-import { Archive, ArchiveRestore, ArrowRight, BadgeCheck, Megaphone, Pencil, PenTool, Scale, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowRight, BadgeCheck, Check, Film, Megaphone, Pencil, PenTool, Scale, Trash2, X } from 'lucide-react';
 import { CategoryLabel } from '../components/ArticleCard.tsx';
 import { DailyBars } from '../components/DailyBars.tsx';
 import { SpotPayout } from '../components/art/Spots.tsx';
@@ -42,6 +42,7 @@ export function StudioPage() {
   const location = useLocation();
   const { user } = useSession();
   const [data, setData] = useState<CreatorDashboardData | null>(null);
+  const [welcome] = useState(() => new URLSearchParams(location.search).get('welcome') === '1');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>((location.state as { notice?: string } | null)?.notice ?? null);
   const [params, setParams] = useSearchParams();
@@ -99,6 +100,11 @@ export function StudioPage() {
         {inReview > 0 && ` ${plural(inReview, 'story is', 'stories are')} with the editors now.`}
       </PageHeader>
 
+      {welcome && (
+        <Alert tone="success" className="mb-6">
+          Your creator account is ready. Follow the steps below to publish your first story.
+        </Alert>
+      )}
       {notice && (
         <Alert tone="success" className="mb-6">
           {notice}
@@ -109,6 +115,8 @@ export function StudioPage() {
           {error}
         </Alert>
       )}
+
+      {data && <GetStarted articles={data.articles} forceOpen={welcome} />}
 
       {!data || !m ? (
         !error && (
@@ -524,6 +532,128 @@ function EarningsChart({ earnings }: { earnings: CreatorDashboardData['earningsH
         ariaLabel={`Earnings over the last 30 days: ${naira(total)} from ${plural(reads, 'paid read')}. Details are in the Earnings tab.`}
       />
     </Card>
+  );
+}
+
+/** First-run checklist: the few things a new creator does before their first paid read. */
+function GetStarted({ articles, forceOpen }: { articles: CreatorArticleRow[]; forceOpen: boolean }) {
+  const { user, settings } = useSession();
+  const key = `mms_getstarted_hidden_${user?.id ?? ''}`;
+  const [hidden, setHidden] = useState(() => !forceOpen && window.localStorage.getItem(key) === '1');
+  const [resend, setResend] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  if (!user) return null;
+
+  const steps = [
+    {
+      done: user.emailVerified,
+      title: 'Confirm your email',
+      body: 'Open the link we emailed you. You need a confirmed email to send stories to the editors.',
+      action:
+        resend === 'sent' ? (
+          <span className="text-[13px] text-positive">Link sent. Check your inbox and spam folder.</span>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={resend === 'sending'}
+            onClick={async () => {
+              setResend('sending');
+              try {
+                await api.resendVerification();
+                setResend('sent');
+              } catch {
+                setResend('error');
+              }
+            }}
+          >
+            {resend === 'error' ? 'Try again' : 'Send the link again'}
+          </Button>
+        ),
+    },
+    {
+      done: Boolean(user.avatarUrl && user.bio.trim()),
+      title: 'Add your photo and biography',
+      body: 'Readers see them on your author page and beside every story you publish.',
+      action: (
+        <Link to="/account#profile" className={buttonClass('secondary', 'sm')}>
+          Add photo and bio
+        </Link>
+      ),
+    },
+    {
+      done: articles.length > 0,
+      title: 'Write your first story',
+      body: 'An article, a photo story, a video or a research report. Save a draft any time.',
+      action: (
+        <div className="flex flex-wrap gap-2">
+          <Link to="/studio/articles/new" className={buttonClass('gold', 'sm')}>
+            <PenTool className="w-3.5 h-3.5" /> Write a story
+          </Link>
+          <Link to="/studio/articles/new?type=video" className={buttonClass('secondary', 'sm')}>
+            <Film className="w-3.5 h-3.5" /> Upload a video
+          </Link>
+        </div>
+      ),
+    },
+    {
+      done: articles.some((a) => a.status === 'published'),
+      title: 'Send it for review',
+      body: 'An editor reads every story before it goes live. You get an email when it is published.',
+      action: null,
+    },
+  ];
+  const doneCount = steps.filter((s) => s.done).length;
+  if (hidden || doneCount === steps.length) return null;
+
+  return (
+    <section aria-labelledby="get-started" className="mb-8 rounded-xl border border-line bg-surface">
+      <div className="flex items-start justify-between gap-4 px-5 sm:px-6 pt-5">
+        <div>
+          <h2 id="get-started" className="font-sans text-[17px] font-semibold text-ink">
+            Get set up to publish
+          </h2>
+          <p className="mt-1 text-[13.5px] text-ink-3">
+            {doneCount} of {steps.length} done. Payouts run every {settings?.withdrawalDay ?? 'Thursday'}; you add your bank account when you request one.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            window.localStorage.setItem(key, '1');
+            setHidden(true);
+          }}
+          aria-label="Hide these steps"
+          className="p-1.5 -mr-1.5 rounded-md text-ink-3 hover:text-ink hover:bg-surface-2 cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+      <div className="mx-5 sm:mx-6 mt-4 h-1.5 rounded-full bg-surface-2 overflow-hidden" aria-hidden="true">
+        <div className="h-full bg-brass rounded-full transition-[width]" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
+      </div>
+      <ol className="mt-2 divide-y divide-line">
+        {steps.map((s, i) => (
+          <li key={s.title} className="px-5 sm:px-6 py-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+            <span
+              className={`inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-full text-[12.5px] font-semibold ${
+                s.done ? 'bg-positive text-white' : 'border border-line-2 text-ink-3'
+              }`}
+              aria-hidden="true"
+            >
+              {s.done ? <Check className="w-4 h-4" strokeWidth={3} /> : i + 1}
+            </span>
+            <div className="flex-1 min-w-[200px]">
+              <div className={`text-[15px] font-semibold ${s.done ? 'text-ink-3 line-through decoration-ink-4' : 'text-ink'}`}>
+                {s.title}
+                <span className="sr-only">{s.done ? ' (done)' : ''}</span>
+              </div>
+              {!s.done && <p className="mt-0.5 text-[13.5px] leading-relaxed text-ink-2">{s.body}</p>}
+            </div>
+            {!s.done && s.action && <div className="w-full sm:w-auto pl-11 sm:pl-0">{s.action}</div>}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 

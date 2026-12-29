@@ -348,5 +348,32 @@ export function createAuthRouter(ctx: AppContext): Router {
     res.json({ user: toUserDto(user, await loadStaffRoles(ctx.db, user.id)) });
   });
 
+  /**
+   * A reader starts creating: the account becomes a creator (or publisher) account,
+   * the same choice sign-up offers. The wallet, library and follows stay as they are,
+   * and stories still go through editorial review before they are published.
+   */
+  router.post('/start-creating', requireAuth, async (req: AuthedRequest, res) => {
+    const { role } = parse(z.object({ role: z.enum(['creator', 'publisher']).default('creator') }), req.body ?? {});
+    const me = req.authUser!;
+    if (me.status !== 'active') throw new HttpError(403, 'Your account is not active, so it cannot publish. Contact support to restore it.');
+    await rateLimit(ctx.db, `start-creating:${me.id}`, 10, 60 * 60);
+    let user = (await ctx.db.one<UserRow>('SELECT * FROM users WHERE id = $1', [me.id]))!;
+    if (user.role === 'reader') {
+      user = (await ctx.db.one<UserRow>("UPDATE users SET role = $1 WHERE id = $2 AND role = 'reader' RETURNING *", [role, me.id])) ?? user;
+      await emailStaff(ctx, 'moderation', {
+        kind: 'new_writer',
+        title: `New ${role}: ${user.name}`,
+        summary: `${user.name} switched their reader account to a ${role} account. Their first stories will come through the review queue.`,
+        details: [
+          ['Name', user.name],
+          ['Account type', role],
+        ],
+        link: '/admin?tab=users',
+      });
+    }
+    res.json({ user: toUserDto(user, await loadStaffRoles(ctx.db, user.id)), wallet: await getWalletSummary(ctx.db, user.id) });
+  });
+
   return router;
 }

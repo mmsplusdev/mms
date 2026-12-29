@@ -246,6 +246,8 @@ export const api = {
     post<SessionPayload>('/auth/change-password', { currentPassword, newPassword }),
   updateProfile: (input: { name?: string; bio?: string; avatarUrl?: string | null }) =>
     patch<{ user: UserProfile }>('/auth/profile', input),
+  /** Turns a reader account into a creator or publisher account. */
+  startCreating: (role: 'creator' | 'publisher') => post<SessionPayload>('/auth/start-creating', { role }),
 
   // Public
   publicSettings: () => get<PublicSettings>('/settings/public'),

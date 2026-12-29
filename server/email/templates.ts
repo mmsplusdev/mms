@@ -158,8 +158,8 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
         eyebrow: 'Confirm your email',
         title: `Welcome aboard, ${first(m.name)}`,
         intro: writer
-          ? 'You are one step away from publishing on MMS PLUS, where West Africa’s ports, shipping and trade professionals come to read what matters. Confirm your email address to open your creator studio.'
-          : 'You are one step away from West Africa’s sharpest reporting on ports, shipping, customs and trade. Confirm your email address to finish setting up your account.',
+          ? 'You are one step away from publishing on MMS PLUS, the home for writers, journalists and experts across Nigeria and Africa. Confirm your email address so you can send your first story to the editors.'
+          : 'You are one step away from compelling stories, trusted journalism and fresh perspectives from Nigeria and Africa. Confirm your email address to finish setting up your account.',
         blocks: [
           { type: 'button', label: 'Confirm my email', href: m.link },
           { type: 'link', href: m.link },
@@ -186,13 +186,13 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
       const writer = WRITER_ROLES.includes(m.role);
       return spec('account', {
         subject: writer ? 'Your MMS PLUS studio is open' : 'You’re in. Welcome to MMS PLUS',
-        preheader: writer ? 'Write, publish and earn 80% of every paid read.' : 'Know the trade before it docks. Here is how to get the most from MMS PLUS.',
+        preheader: writer ? 'Write, publish and earn 80% of every paid read.' : 'Here is how to get the most from MMS PLUS.',
         icon: 'party-popper',
         eyebrow: writer ? 'Your studio is ready' : 'Welcome to MMS PLUS',
-        title: writer ? `Let’s get your first story out, ${first(m.name)}` : `Know the trade before it docks, ${first(m.name)}`,
+        title: writer ? `Let’s get your first story out, ${first(m.name)}` : `Welcome to MMS PLUS, ${first(m.name)}`,
         intro: writer
-          ? 'Your email is confirmed and your creator studio is open. MMS PLUS readers are analysts, freight forwarders, terminal operators, bankers and policy makers who pay for reporting they can act on.'
-          : 'Your email is confirmed. MMS PLUS brings you research, special reports and opinion from the people who work West Africa’s ports and trade routes, and you only pay for the stories you open.',
+          ? 'Your email is confirmed and your creator studio is open. MMS PLUS readers are professionals, students, investors and policy makers who pay for reporting, research and opinion they can trust.'
+          : 'Your email is confirmed. MMS PLUS brings you news, investigations, research and expert opinion from writers across Nigeria and Africa, and you only pay for the stories you open.',
         blocks: writer
           ? [
               {
@@ -219,7 +219,7 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
                 type: 'list',
                 items: [
                   '**Research & intelligence**: data-led analysis of markets, routes, rates and regulation.',
-                  '**Special reports**: in-depth dossiers on the issues reshaping trade.',
+                  '**Special reports**: in-depth dossiers on the issues shaping Nigeria and Africa.',
                   '**Opinion**: arguments from operators, economists and policy voices.',
                   '**Conference papers**: proceedings and papers from industry events.',
                 ],
