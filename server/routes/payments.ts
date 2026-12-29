@@ -168,17 +168,20 @@ export function paystackWebhookHandler(ctx: AppContext) {
     if (!ctx.paystack.verifyWebhookSignature(raw, typeof signature === 'string' ? signature : undefined)) {
       // Record the attempt against the account named in the payload, if any.
       try {
-        const parsed = JSON.parse(raw.toString('utf8')) as { data?: { reference?: string } };
+        const parsed = JSON.parse(raw.toString('utf8')) as { event?: unknown; data?: { reference?: string } };
         const ref = parsed.data?.reference;
         const payment = ref
           ? await ctx.db.one<{ user_id: string }>('SELECT user_id FROM payment_transactions WHERE transaction_ref = $1', [ref])
           : undefined;
         if (payment) await recordFraudSignals(ctx.db, payment.user_id, ref!, { invalidWebhookSignature: true });
+        // Staff see when a payment notice was turned away (a Test-mode webhook against Live keys,
+        // or a key that does not match). Only something shaped like a Paystack event counts.
+        if (typeof parsed.event === 'string' && /^(charge|transfer|refund)\./.test(parsed.event) && typeof signature === 'string') {
+          await setSetting(ctx.db, 'paystack_webhook_bad_signature_at', new Date().toISOString()).catch(() => undefined);
+        }
       } catch {
         // unparseable body: nothing to attribute
       }
-      // Staff see when deliveries were last turned away (a test-mode URL or a mismatched key).
-      await setSetting(ctx.db, 'paystack_webhook_rejected_at', new Date().toISOString()).catch(() => undefined);
       throw new HttpError(401, 'Invalid signature.');
     }
 

@@ -162,7 +162,7 @@ export function createPremiumRouter(ctx: AppContext): Router {
     const hooks = (await ctx.db.one<{ last: string | null; week: number }>(
       "SELECT max(received_at) AS last, count(*) FILTER (WHERE received_at > now() - interval '7 days')::int AS week FROM webhook_events WHERE provider = 'paystack'"
     ))!;
-    const rejected = await ctx.db.one<{ value: string }>("SELECT value FROM admin_settings WHERE key = 'paystack_webhook_rejected_at'");
+    const rejected = await ctx.db.one<{ value: string }>("SELECT value FROM admin_settings WHERE key = 'paystack_webhook_bad_signature_at'");
     const settings = await getSettings(ctx.db);
     const totals = (await ctx.db.one<{
       active: number;

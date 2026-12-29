@@ -425,6 +425,8 @@ describe('Premium membership', () => {
     assert.equal((await admin.post(`/api/admin/premium/payments/${open.json.reference}/check`, {})).json.status, 'verified');
 
     // A notice signed with another key (a Test-mode webhook against Live keys) is turned away and shown.
+    assert.equal((await hook({}, 'bad-signature')).status, 401);
+    assert.equal((await admin.get('/api/admin/premium')).json.webhook.lastRejectedAt, null, 'random posts are not mistaken for payment notices');
     assert.equal((await hook({ event: 'charge.success', data: { reference: 'x' } }, 'bad-signature')).status, 401);
     assert.ok((await admin.get('/api/admin/premium')).json.webhook.lastRejectedAt);
     const editor = await as('editor@mmsplus.ng');
