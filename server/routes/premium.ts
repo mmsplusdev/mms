@@ -7,7 +7,7 @@ import { HttpError, clientIp, hashIp, makeId, makeRef, naira, parse } from '../h
 import { audit, rateLimit } from '../services/guards.ts';
 import { emailUser, lagosDate } from '../services/mailer.ts';
 import { notify } from '../services/notify.ts';
-import { extendPremium, formatMoney, premiumPlan, premiumPrice, premiumView, type PremiumPaymentRow, settlePremiumPayment, toPremiumPaymentDto } from '../services/premium.ts';
+import { extendPremium, formatMoney, isActive, premiumPlan, premiumPrice, premiumView, type PremiumPaymentRow, reconcilePremiumPayments, settlePremiumPayment, toPremiumPaymentDto } from '../services/premium.ts';
 import { adminAreaGuard, hasPermission, requirePermission } from '../services/roles.ts';
 import { getSettings } from '../services/settings.ts';
 
@@ -16,6 +16,7 @@ export function createPremiumRouter(ctx: AppContext): Router {
   const router = Router();
 
   router.get('/premium', requireAuth, async (req: AuthedRequest, res) => {
+    await reconcilePremiumPayments(ctx, { userId: req.authUser!.id, limit: 3 });
     res.json(await premiumView(ctx, req.authUser!.id));
   });
 
@@ -154,6 +155,8 @@ export function createPremiumRouter(ctx: AppContext): Router {
   router.use('/admin', adminAreaGuard);
 
   router.get('/admin/premium', async (_req, res) => {
+    // Anything still waiting is checked with Paystack first, so staff never confirm payments by hand.
+    await reconcilePremiumPayments(ctx, { limit: 5 });
     const settings = await getSettings(ctx.db);
     const totals = (await ctx.db.one<{
       active: number;
@@ -200,18 +203,27 @@ export function createPremiumRouter(ctx: AppContext): Router {
   const log = (req: AuthedRequest, action: string, targetId: string, details: Record<string, unknown>) =>
     audit(ctx.db, { adminId: req.authUser!.id, action, targetType: 'user', targetId, details, ipHash: hashIp(clientIp(req), ctx.config.ipHashSalt) });
 
-  /** Complimentary months, for partners, staff writers or a goodwill fix. */
+  /**
+   * Verifies someone, or adds months to their verification: complimentary Premium for partners,
+   * staff writers, notable voices or a goodwill fix. Months go on top of any time they have left.
+   */
   router.post('/admin/premium/grant', requirePermission('admin'), async (req: AuthedRequest, res) => {
     const body = parse(
-      z.object({
-        email: z.email('Enter the member’s email address.').toLowerCase(),
-        months: z.coerce.number().int().min(1, 'Add at least one month.').max(24),
-        note: z.string().trim().min(5, 'Record why (at least 5 characters).').max(300),
-      }),
+      z
+        .object({
+          userId: z.string().max(80).optional(),
+          email: z.email('Enter the member’s email address.').toLowerCase().optional(),
+          months: z.coerce.number().int().min(1, 'Add at least one month.').max(24, 'Add at most 24 months at a time.'),
+          note: z.string().trim().min(5, 'Record why (at least 5 characters).').max(300),
+        })
+        .refine((b) => b.userId || b.email, 'Choose who to verify.'),
       req.body
     );
-    const u = await ctx.db.one<{ id: string; name: string }>("SELECT id, name FROM users WHERE email = $1 AND status = 'active'", [body.email]);
-    if (!u) throw new HttpError(404, 'No active MMS PLUS account uses that email.');
+    const u = body.userId
+      ? await ctx.db.one<{ id: string; name: string; premium_until: string | null }>("SELECT id, name, premium_until FROM users WHERE id = $1 AND status = 'active'", [body.userId])
+      : await ctx.db.one<{ id: string; name: string; premium_until: string | null }>("SELECT id, name, premium_until FROM users WHERE email = $1 AND status = 'active'", [body.email]);
+    if (!u) throw new HttpError(404, body.userId ? 'That account is not active.' : 'No active MMS PLUS account uses that email.');
+    const extended = isActive(u.premium_until);
     const ref = makeRef('MMS-PRM');
     const period = await ctx.db.tx(async (q) => {
       const p = await extendPremium(q, u.id, body.months);
@@ -222,18 +234,25 @@ export function createPremiumRouter(ctx: AppContext): Router {
       );
       return p;
     });
-    await log(req, 'premium.grant', u.id, { months: body.months, note: body.note, until: period.end });
+    await log(req, extended ? 'premium.extend' : 'premium.grant', u.id, { months: body.months, note: body.note, until: period.end });
+    const until = lagosDate(new Date(period.end));
+    const months = `${body.months} month${body.months === 1 ? '' : 's'}`;
+    await notify(ctx.db, u.id, 'premium', {
+      title: extended ? `${months} added to your verification` : 'You are now verified on MMS PLUS',
+      body: `MMS PLUS added ${months} of Premium. Your verified badge and the AI Editor run until ${until}.`,
+      link: '/premium',
+    });
     await emailUser(ctx, u.id, (x) => ({
       template: 'premium_receipt',
       name: x.name,
       months: body.months,
       amount: 'Complimentary',
       reference: ref,
-      until: lagosDate(new Date(period.end)),
+      until,
       date: lagosDate(new Date()),
       complimentary: true,
     }));
-    res.status(201).json({ ok: true, until: period.end });
+    res.status(201).json({ ok: true, until: period.end, extended });
   });
 
   router.post('/admin/premium/revoke', requirePermission('admin'), async (req: AuthedRequest, res) => {

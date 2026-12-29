@@ -7,6 +7,7 @@ import type {
   AdminCommentRow,
   AdminOverviewData,
   AdminReport,
+  AdminUserRow,
   ArticleCategory,
   AuditLogEntry,
   RefundRequestRecord,
@@ -28,6 +29,45 @@ import { announceStory, emailUser, lagosDate, loadStoryCard } from '../services/
 import { getSettings, setSetting, SOCIAL_KEYS, toAdminSettings } from '../services/settings.ts';
 import { grantPromoCredits, refundUnlock, type PaymentRow } from '../services/wallet.ts';
 import { toPackageDto, type PackageRow } from './public.ts';
+
+interface UserListRow {
+  user_id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  referral_code: string;
+  premium_until: string | null;
+  purchased_credits: number;
+  promo_credits: number;
+  purchased_value_kobo: number | string;
+  updated_at: string;
+  staff_roles: StaffRole[];
+}
+
+const USER_LIST_SELECT = `SELECT u.id AS user_id, u.name, u.email, u.role, u.status, u.referral_code, u.premium_until,
+         w.purchased_credits, w.promo_credits, w.purchased_value_kobo, w.updated_at,
+         ARRAY(SELECT r.role FROM user_roles r WHERE r.user_id = u.id ORDER BY r.role) AS staff_roles
+       FROM users u JOIN reader_wallets w ON w.user_id = u.id`;
+
+function toUserListDto(w: UserListRow): AdminUserRow {
+  const until = w.premium_until ? new Date(w.premium_until) : null;
+  return {
+    userId: w.user_id,
+    name: w.name,
+    email: w.email,
+    role: w.role,
+    status: w.status,
+    referralCode: w.referral_code,
+    purchasedCredits: w.purchased_credits,
+    promoCredits: w.promo_credits,
+    totalCredits: w.purchased_credits + w.promo_credits,
+    unusedValueNaira: naira(Number(w.purchased_value_kobo)),
+    updatedAt: w.updated_at,
+    staffRoles: w.staff_roles ?? [],
+    verifiedUntil: until && until.getTime() > Date.now() ? until.toISOString() : null,
+  };
+}
 
 export function createAdminRouter(ctx: AppContext): Router {
   const router = Router();
@@ -77,23 +117,8 @@ export function createAdminRouter(ctx: AppContext): Router {
     ))!;
 
     const packages = await ctx.db.query<PackageRow>('SELECT * FROM credit_packages ORDER BY sort_order ASC, price_kobo ASC');
-    const wallets = await ctx.db.query<{
-      user_id: string;
-      name: string;
-      email: string;
-      role: UserRole;
-      status: UserStatus;
-      referral_code: string;
-      purchased_credits: number;
-      promo_credits: number;
-      purchased_value_kobo: number | string;
-      updated_at: string;
-      staff_roles: StaffRole[];
-    }>(
-      `SELECT u.id AS user_id, u.name, u.email, u.role, u.status, u.referral_code, w.purchased_credits, w.promo_credits, w.purchased_value_kobo, w.updated_at,
-              ARRAY(SELECT r.role FROM user_roles r WHERE r.user_id = u.id ORDER BY r.role) AS staff_roles
-       FROM users u JOIN reader_wallets w ON w.user_id = u.id
-       WHERE u.status <> 'deleted'
+    const wallets = await ctx.db.query<UserListRow>(
+      `${USER_LIST_SELECT} WHERE u.status <> 'deleted'
        ORDER BY (w.purchased_credits + w.promo_credits) DESC, u.created_at DESC LIMIT 300`
     );
     const payments = await ctx.db.query<PaymentRow & { user_name: string }>(
@@ -203,20 +228,7 @@ export function createAdminRouter(ctx: AppContext): Router {
         adRefundRequests: opsQueues.adRefunds,
       },
       packages: packages.map(toPackageDto),
-      wallets: wallets.map((w) => ({
-        userId: w.user_id,
-        name: w.name,
-        email: w.email,
-        role: w.role,
-        status: w.status,
-        referralCode: w.referral_code,
-        purchasedCredits: w.purchased_credits,
-        promoCredits: w.promo_credits,
-        totalCredits: w.purchased_credits + w.promo_credits,
-        unusedValueNaira: naira(Number(w.purchased_value_kobo)),
-        updatedAt: w.updated_at,
-        staffRoles: w.staff_roles ?? [],
-      })),
+      wallets: wallets.map(toUserListDto),
       payments: payments.map(toPaymentDto),
       unlocks: unlocks.map((u) => ({
         id: u.id,
@@ -437,6 +449,19 @@ export function createAdminRouter(ctx: AppContext): Router {
     });
     await log(req, 'unlock.refund', 'article_unlock', body.readingTxId, { reason: body.reason, credits: result.credits });
     res.json({ ok: true, restoredCredits: result.credits });
+  });
+
+  /** Finds any account by name, email or referral code, beyond the 300 the overview lists. */
+  router.get('/admin/users', async (req, res) => {
+    const q = String(req.query.q ?? '').trim().slice(0, 100);
+    if (q.length < 2) return void res.json({ users: [] });
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = await ctx.db.query<UserListRow>(
+      `${USER_LIST_SELECT} WHERE u.status <> 'deleted' AND (u.name ILIKE $1 OR u.email ILIKE $1 OR u.referral_code ILIKE $1)
+       ORDER BY u.created_at DESC LIMIT 50`,
+      [like]
+    );
+    res.json({ users: rows.map(toUserListDto) });
   });
 
   router.patch('/admin/users/:id/status', async (req: AuthedRequest, res) => {

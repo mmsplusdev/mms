@@ -341,7 +341,7 @@ export function AdminPage() {
 
   return (
     <Page className="pt-8!">
-      <div className="grid lg:grid-cols-[220px_minmax(0,1fr)] gap-8 lg:gap-10">
+      <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[220px_minmax(0,1fr)] gap-8 lg:gap-10">
         {/* Sidebar on large screens */}
         <aside className="hidden lg:block">
           <nav aria-label="Admin sections" className="sticky top-24 space-y-6">
@@ -655,7 +655,7 @@ function Overview({ data, openFraud, onOpen, can }: { data: AdminOverviewData; o
             </div>
           </section>
 
-          <div className="grid xl:grid-cols-2 gap-6">
+          <div className="grid grid-cols-[minmax(0,1fr)] xl:grid-cols-2 gap-6">
             <section aria-labelledby="recent-reads">
               <div className="flex items-center justify-between mb-3">
                 <h2 id="recent-reads" className="font-sans text-[15px] font-semibold text-ink">

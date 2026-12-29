@@ -597,6 +597,24 @@ export interface AdminSettings {
   emailFooterAddress: string;
 }
 
+/** A person in the admin user list. */
+export interface AdminUserRow {
+  userId: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  referralCode: string;
+  purchasedCredits: number;
+  promoCredits: number;
+  totalCredits: number;
+  unusedValueNaira: number;
+  updatedAt: string;
+  staffRoles: StaffRole[];
+  /** When their verified badge (Premium) ends; null when they are not verified. */
+  verifiedUntil: string | null;
+}
+
 export interface AdminOverviewData {
   settings: AdminSettings;
   integrations: {
@@ -633,20 +651,7 @@ export interface AdminOverviewData {
     adRefundRequests: number;
   };
   packages: CreditPackage[];
-  wallets: Array<{
-    userId: string;
-    name: string;
-    email: string;
-    role: UserRole;
-    status: UserStatus;
-    referralCode: string;
-    purchasedCredits: number;
-    promoCredits: number;
-    totalCredits: number;
-    unusedValueNaira: number;
-    updatedAt: string;
-    staffRoles: StaffRole[];
-  }>;
+  wallets: AdminUserRow[];
   payments: PaymentTransaction[];
   unlocks: Array<
     UnlockedArticleRecord & {

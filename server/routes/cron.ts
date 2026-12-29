@@ -3,17 +3,59 @@ import { type Request, Router } from 'express';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../http.ts';
 import { pruneRateLimits } from '../services/guards.ts';
-import { expireStalePayments } from '../services/payments.ts';
+import { expireStalePayments, sendReceipt, settlePayment } from '../services/payments.ts';
 import { emailStaff } from '../services/mailer.ts';
 import { runThursdayPayouts } from '../services/payouts.ts';
 import { alertLowBalances, syncCampaigns } from '../services/campaigns.ts';
-import { sendPremiumReminders } from '../services/premium.ts';
+import { reconcilePremiumPayments, sendPremiumReminders } from '../services/premium.ts';
+import { settleCampaignPayment } from './campaigns.ts';
 import { expirePromoCredits, remindExpiringPromoCredits } from '../services/wallet.ts';
 
 /**
  * Scheduled jobs, called by Vercel Schedules with `Authorization: Bearer $CRON_SECRET`.
  * Both jobs are safe to run more than once.
  */
+/**
+ * Payments nobody confirmed (no return visit, no webhook): ask Paystack about each, so people get
+ * what they paid for without staff stepping in. Each settle is idempotent and checks with Paystack.
+ */
+export async function recheckOpenPayments(ctx: AppContext) {
+  const premium = await reconcilePremiumPayments(ctx, { limit: 50 });
+  let credits = 0;
+  let ads = 0;
+  if (ctx.paystack.configured) {
+    const reads = await ctx.db.query<{ ref: string }>(
+      `SELECT transaction_ref AS ref FROM payment_transactions
+       WHERE status = 'pending' AND created_at < now() - interval '2 minutes' AND created_at > now() - interval '24 hours'
+       ORDER BY created_at LIMIT 50`
+    );
+    for (const { ref } of reads) {
+      try {
+        const result = await settlePayment(ctx, ref);
+        await sendReceipt(ctx, result);
+        if (result.newlyCredited) credits++;
+      } catch (err) {
+        console.error('[cron] could not check credit payment', ref, err instanceof Error ? err.message : err);
+      }
+    }
+    const adPayments = await ctx.db.query<{ ref: string }>(
+      `SELECT payment_ref AS ref FROM campaign_payments
+       WHERE status = 'pending' AND created_at < now() - interval '2 minutes' AND created_at > now() - interval '24 hours'
+       ORDER BY created_at LIMIT 50`
+    );
+    for (const { ref } of adPayments) {
+      try {
+        await settleCampaignPayment(ctx, ref);
+        const after = await ctx.db.one<{ status: string }>('SELECT status FROM campaign_payments WHERE payment_ref = $1', [ref]);
+        if (after?.status === 'verified') ads++;
+      } catch (err) {
+        console.error('[cron] could not check ad payment', ref, err instanceof Error ? err.message : err);
+      }
+    }
+  }
+  return { premiumChecked: premium.checked, premiumConfirmed: premium.verified, creditsConfirmed: credits, adPaymentsConfirmed: ads };
+}
+
 export function createCronRouter(ctx: AppContext): Router {
   const router = Router();
 
@@ -58,9 +100,18 @@ export function createCronRouter(ctx: AppContext): Router {
     res.json({ ok: true, ...result });
   });
 
+  // Every half hour: confirm payments that neither the return page nor the webhook settled.
+  router.all('/cron/payment-check', async (req, res) => {
+    authorize(req);
+    const result = await recheckOpenPayments(ctx);
+    if (result.premiumConfirmed || result.creditsConfirmed || result.adPaymentsConfirmed) console.info('[cron] payment-check', result);
+    res.json({ ok: true, ...result });
+  });
+
   // Daily: expire abandoned checkouts and clear old rate-limit windows.
   router.all('/cron/maintenance', async (req, res) => {
     authorize(req);
+    const rechecked = await recheckOpenPayments(ctx);
     const expiredPayments = await expireStalePayments(ctx.db);
     const prunedRateLimits = await pruneRateLimits(ctx.db);
     const prunedTokens = await ctx.db.run(
@@ -84,6 +135,7 @@ export function createCronRouter(ctx: AppContext): Router {
       (await ctx.db.run("UPDATE ad_events SET viewer_key = 'anon:' || id WHERE day < CURRENT_DATE - interval '25 months' AND viewer_key NOT LIKE 'anon:%'"));
     const prunedTickets = await ctx.db.run("DELETE FROM support_tickets WHERE status = 'resolved' AND updated_at < now() - interval '2 years'");
     const result = {
+      rechecked,
       expiredPayments,
       prunedRateLimits,
       prunedTokens,

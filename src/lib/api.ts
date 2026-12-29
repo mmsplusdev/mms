@@ -6,6 +6,7 @@ import type {
   AdDocument,
   AdminAdAnalytics,
   AdminPremiumData,
+  AdminUserRow,
   AdOverview,
   AdRefundRequest,
   AdRiskSignal,
@@ -528,7 +529,10 @@ export const api = {
     savePremiumSettings: (input: PremiumPlan & { aiDailyLimit: number }) => put<{ ok: true }>('/admin/ai/settings', input),
     runAiAssessment: (articleId: string) => post<{ assessment: AiAssessment }>(`/admin/articles/${articleId}/ai-assessment`),
     premium: () => get<AdminPremiumData>('/admin/premium'),
-    grantPremium: (email: string, months: number, note: string) => post<{ ok: true; until: string }>('/admin/premium/grant', { email, months, note }),
+    /** Verifies someone, or adds months to their verification (complimentary Premium). */
+    grantPremium: (who: { userId: string } | { email: string }, months: number, note: string) =>
+      post<{ ok: true; until: string; extended: boolean }>('/admin/premium/grant', { ...who, months, note }),
+    searchUsers: (q: string) => get<{ users: AdminUserRow[] }>(`/admin/users?q=${encodeURIComponent(q)}`),
     revokePremium: (userId: string, note: string) => post<{ ok: true }>('/admin/premium/revoke', { userId, note }),
     adjustAdAccount: (id: string, amountNaira: number, reason: string) => post<{ ok: true; balanceNaira: number }>(`/admin/ad-accounts/${id}/adjust`, { amountNaira, reason }),
     refundAdAccount: (id: string, amountNaira: number, reference: string, reason: string) =>

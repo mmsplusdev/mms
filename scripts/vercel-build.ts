@@ -126,6 +126,13 @@ async function main() {
         path: '/api/cron/thursday-payouts',
         requestMethod: 'GET',
       },
+      // Confirms payments that neither the return page nor the Paystack webhook settled.
+      'payment-check': {
+        schedule: '*/30 * * * *',
+        timezone: 'Africa/Lagos',
+        path: '/api/cron/payment-check',
+        requestMethod: 'GET',
+      },
       'daily-maintenance': {
         schedule: '30 3 * * *',
         timezone: 'Africa/Lagos',

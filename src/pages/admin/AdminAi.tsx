@@ -5,6 +5,7 @@ import { api } from '../../lib/api.ts';
 import { date, dateTime, naira } from '../../lib/format.ts';
 import type { AdminPremiumData, AiAdminData, AiProviderDto } from '../../types/mms.ts';
 import { NoteDialog, type NoteRequest, useAdminAction } from './shared.tsx';
+import { type VerifyTarget, VerifyUserDialog } from './VerifyUserDialog.tsx';
 
 const FEATURE_LABEL: Record<string, string> = {
   editor_review: 'AI Editor review',
@@ -394,11 +395,12 @@ function PremiumMembers() {
   const [data, setData] = useState<AdminPremiumData | null>(null);
   const [grant, setGrant] = useState({ email: '', months: '3', note: '' });
   const [note, setNote] = useState<NoteRequest | null>(null);
+  const [verify, setVerify] = useState<VerifyTarget | null>(null);
   const load = useCallback(async () => setData(await api.admin.premium()), []);
   useEffect(() => {
     load();
   }, [load]);
-  const { run, busyId, feedback } = useAdminAction(load);
+  const { run, busyId, feedback, setNotice } = useAdminAction(load);
   if (!data) return <Spinner />;
   const t = data.totals;
   return (
@@ -436,10 +438,14 @@ function PremiumMembers() {
                     </td>
                     <td className="text-xs text-ink-3">{m.since ? date(m.since) : '—'}</td>
                     <td className="text-xs">{date(m.until)}</td>
-                    <td className="text-right">
+                    <td className="text-right whitespace-nowrap">
+                      <Button size="sm" variant="secondary" onClick={() => setVerify({ userId: m.userId, name: m.name, verifiedUntil: m.until })}>
+                        Add months
+                      </Button>
                       <Button
                         size="sm"
                         variant="ghost"
+                        className="ml-1"
                         onClick={() =>
                           setNote({
                             title: `End Premium for ${m.name}`,
@@ -461,8 +467,10 @@ function PremiumMembers() {
           )}
         </div>
         <Card className="p-5 space-y-3">
-          <h3 className="font-sans text-[14px] font-semibold text-ink">Give Premium</h3>
-          <p className="text-[13px] text-ink-3">For partners, staff writers or a goodwill gesture. Adds the months to any time they already have. No payment is taken.</p>
+          <h3 className="font-sans text-[14px] font-semibold text-ink">Verify someone</h3>
+          <p className="text-[13px] text-ink-3">
+            Gives the verified badge and the AI Editor to a partner, staff writer or notable voice, with no payment taken. If they are already verified, the months are added to the time they have left. You can also verify people from Users &amp; roles.
+          </p>
           <Field label="Their account email">{(id) => <Input id={id} type="email" value={grant.email} onChange={(e) => setGrant({ ...grant, email: e.target.value })} />}</Field>
           <Field label="Months">{(id) => <Input id={id} type="number" min={1} max={24} value={grant.months} onChange={(e) => setGrant({ ...grant, months: e.target.value })} />}</Field>
           <Field label="Why">{(id) => <Input id={id} value={grant.note} onChange={(e) => setGrant({ ...grant, note: e.target.value })} maxLength={300} />}</Field>
@@ -470,9 +478,13 @@ function PremiumMembers() {
             size="sm"
             disabled={!grant.email.includes('@') || grant.note.trim().length < 5 || !Number(grant.months)}
             loading={busyId === 'grant'}
-            onClick={() => run('grant', () => api.admin.grantPremium(grant.email.trim(), Number(grant.months), grant.note.trim()), 'Premium added and the member emailed.').then(() => setGrant({ email: '', months: '3', note: '' }))}
+            onClick={() =>
+              run('grant', () => api.admin.grantPremium({ email: grant.email.trim() }, Number(grant.months), grant.note.trim()), 'Verified. We emailed and notified them.').then(() =>
+                setGrant({ email: '', months: '3', note: '' })
+              )
+            }
           >
-            Give Premium
+            Verify
           </Button>
         </Card>
       </div>
@@ -511,6 +523,14 @@ function PremiumMembers() {
         </details>
       )}
       <NoteDialog request={note} onClose={() => setNote(null)} />
+      <VerifyUserDialog
+        target={verify}
+        onClose={() => setVerify(null)}
+        onDone={async (message) => {
+          setNotice(message);
+          await load();
+        }}
+      />
     </section>
   );
 }

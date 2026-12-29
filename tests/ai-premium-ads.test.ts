@@ -250,6 +250,80 @@ describe('Premium membership', () => {
     if (zainab) assert.equal(zainab.authorVerified, false);
     assert.ok(chidi || zainab, 'the catalogue lists stories by the seeded writers');
   });
+
+  test('an admin finds anyone, verifies them, adds months and ends it', async () => {
+    const admin = await as('admin@mmsplus.ng');
+    const found = await admin.get('/api/admin/users?q=ZAINAB');
+    assert.equal(found.status, 200, found.text);
+    const z = found.json.users.find((u: { email: string }) => u.email === 'zainab@mmsplus.ng');
+    assert.ok(z, 'search matches names and emails, ignoring case');
+    assert.equal(z.verifiedUntil, null);
+    assert.deepEqual((await admin.get('/api/admin/users?q=%25_')).json.users, [], 'wildcards are taken literally');
+
+    // Staff without the admin role can do neither.
+    const editor = await as('editor@mmsplus.ng');
+    assert.equal((await editor.get('/api/admin/users?q=zainab')).status, 403);
+    assert.equal((await editor.post('/api/admin/premium/grant', { userId: z.userId, months: 3, note: 'Not allowed' })).status, 403);
+
+    const first = await admin.post('/api/admin/premium/grant', { userId: z.userId, months: 3, note: 'Regular contributor' });
+    assert.equal(first.status, 201, first.text);
+    assert.equal(first.json.extended, false);
+    const notes = (await (await as('zainab@mmsplus.ng')).get('/api/notifications')).json.items;
+    assert.ok(notes.some((n: { title: string }) => n.title === 'You are now verified on MMS PLUS'));
+
+    const more = await admin.post('/api/admin/premium/grant', { userId: z.userId, months: 6, note: 'Renewed by the desk' });
+    assert.equal(more.json.extended, true);
+    const days = (new Date(more.json.until).getTime() - Date.now()) / 86_400_000;
+    assert.ok(days > 270 && days < 280, `nine months in all, got ${days.toFixed(0)} days`);
+    const row = (await admin.get('/api/admin/overview')).json.wallets.find((u: { userId: string }) => u.userId === z.userId);
+    assert.equal(row.verifiedUntil, more.json.until);
+    assert.equal((await admin.post('/api/admin/premium/grant', { months: 3, note: 'Nobody chosen' })).status, 400);
+
+    assert.equal((await admin.post('/api/admin/premium/revoke', { userId: z.userId, note: 'Test over' })).status, 200);
+    assert.equal((await admin.get('/api/admin/users?q=zainab@')).json.users[0].verifiedUntil, null);
+  });
+
+  test('a payment nobody confirmed upgrades the member by itself, with no admin', async () => {
+    const statusOf = async (ref: string) => (await srv.db.one<{ status: string }>('SELECT status FROM premium_payments WHERE payment_ref = $1', [ref]))!.status;
+
+    // Paid, never came back to the return page, no webhook: pressing Review my draft lets them in.
+    const zainab = await as('zainab@mmsplus.ng');
+    const first = await zainab.post('/api/premium/checkout', { months: 3 });
+    assert.equal(first.status, 201, first.text);
+    assert.equal((await zainab.post('/api/creator/ai/review', draft)).status, 402, 'not paid yet: still asked to upgrade');
+    srv.ai.calls.length = 0;
+    srv.paystack.outcomes.set(first.json.reference, { status: 'abandoned' });
+    await srv.db.query("UPDATE premium_payments SET checked_at = now() - interval '5 minutes' WHERE payment_ref = $1", [first.json.reference]);
+    assert.equal((await zainab.post('/api/creator/ai/review', draft)).status, 402);
+    assert.equal(await statusOf(first.json.reference), 'abandoned');
+    // The bank transfer lands later: an abandoned checkout is still checked, two minutes on.
+    srv.paystack.outcomes.set(first.json.reference, { status: 'success' });
+    assert.equal((await zainab.post('/api/creator/ai/review', draft)).status, 402, 'asked again too soon');
+    await srv.db.query("UPDATE premium_payments SET checked_at = now() - interval '5 minutes' WHERE payment_ref = $1", [first.json.reference]);
+    const review = await zainab.post('/api/creator/ai/review', draft);
+    assert.equal(review.status, 200, review.text);
+    assert.equal(await statusOf(first.json.reference), 'verified');
+
+    // The next visit to any page: the session check confirms it.
+    const visitor = await as('exhausted@mmsplus.ng');
+    const second = await visitor.post('/api/premium/checkout', { months: 3 });
+    assert.equal(second.status, 201, second.text);
+    srv.paystack.outcomes.set(second.json.reference, { status: 'success' });
+    const me = (await visitor.get('/api/auth/me')).json.user;
+    assert.equal(me.premium.active, true);
+    assert.equal(await statusOf(second.json.reference), 'verified');
+
+    // Nobody visits: the half-hourly check confirms it.
+    const amaka = await as('reader@mmsplus.ng');
+    const third = await amaka.post('/api/premium/checkout', { months: 3 });
+    srv.paystack.outcomes.set(third.json.reference, { status: 'success' });
+    const cron = (url: string) => fetch(`${srv.baseUrl}${url}`, { headers: { Authorization: 'Bearer cron-test-secret' } }).then((r) => r.json());
+    const run = await cron('/api/cron/payment-check');
+    assert.equal(run.premiumConfirmed, 1);
+    assert.equal(await statusOf(third.json.reference), 'verified');
+    assert.equal((await cron('/api/cron/payment-check')).premiumChecked, 0, 'each payment is asked about at most every two minutes');
+    assert.equal((await fetch(`${srv.baseUrl}/api/cron/payment-check`)).status, 401);
+  });
 });
 
 describe('business sign-up and verification', () => {

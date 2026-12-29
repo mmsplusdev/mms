@@ -1,27 +1,49 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { Avatar, Badge, Button, EmptyState, Input, Select, statusTone, Table, Tabs } from '../../components/ui.tsx';
 import { api } from '../../lib/api.ts';
-import { dateTime, naira, timeAgo } from '../../lib/format.ts';
-import type { AdminOverviewData } from '../../types/mms.ts';
+import { VerifiedBadge } from '../../components/VerifiedBadge.tsx';
+import { date, dateTime, naira, timeAgo } from '../../lib/format.ts';
+import type { AdminOverviewData, AdminUserRow } from '../../types/mms.ts';
 import { NoteDialog, type NoteRequest, useAdminAction } from './shared.tsx';
+import { type VerifyTarget, VerifyUserDialog } from './VerifyUserDialog.tsx';
 
 export function UsersTab({ data, onChange }: { data: AdminOverviewData; onChange: () => unknown }) {
   const [q, setQ] = useState('');
-  const { run, busyId, feedback } = useAdminAction(onChange);
+  const { run, busyId, feedback, setNotice } = useAdminAction(onChange);
   const [grantFor, setGrantFor] = useState<{ userId: string; name: string } | null>(null);
   const [credits, setCredits] = useState('10');
   const [note, setNote] = useState<NoteRequest | null>(null);
+  const [verify, setVerify] = useState<VerifyTarget | null>(null);
+  // The overview lists 300 accounts; a search asks the server, so anyone can be found.
+  const [found, setFound] = useState<{ q: string; users: AdminUserRow[] } | null>(null);
+  const needle = q.trim();
+
+  useEffect(() => {
+    if (needle.length < 2) return setFound(null);
+    let live = true;
+    const t = setTimeout(() => {
+      api.admin
+        .searchUsers(needle)
+        .then((r) => live && setFound({ q: needle, users: r.users }))
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [needle, data]);
 
   const rows = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return needle ? data.wallets.filter((w) => `${w.name} ${w.email} ${w.referralCode}`.toLowerCase().includes(needle)) : data.wallets;
-  }, [data.wallets, q]);
+    if (found && found.q === needle) return found.users;
+    const n = needle.toLowerCase();
+    return n ? data.wallets.filter((w) => `${w.name} ${w.email} ${w.referralCode}`.toLowerCase().includes(n)) : data.wallets;
+  }, [data.wallets, needle, found]);
 
   return (
     <div>
       {feedback}
-      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, email or referral code" className="max-w-sm mb-3" />
+      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search every account by name, email or referral code" className="max-w-sm mb-3" aria-label="Search users" />
       {grantFor && (
         <div className="mb-4 flex flex-wrap items-end gap-2 rounded-lg border border-brass/50 p-3 bg-brass-soft">
           <div className="text-sm font-semibold w-full">Grant bonus credits to {grantFor.name}</div>
@@ -53,6 +75,7 @@ export function UsersTab({ data, onChange }: { data: AdminOverviewData; onChange
               <th>User</th>
               <th>Role</th>
               <th>Staff access</th>
+              <th>Verified</th>
               <th>Credits</th>
               <th>Status</th>
               <th className="text-right">Actions</th>
@@ -117,6 +140,15 @@ export function UsersTab({ data, onChange }: { data: AdminOverviewData; onChange
                     </div>
                   )}
                 </td>
+                <td>
+                  {w.verifiedUntil ? (
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-ink-2">
+                      <VerifiedBadge size="xs" /> until {date(w.verifiedUntil)}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-ink-4">Not verified</span>
+                  )}
+                </td>
                 <td className="font-mono text-xs">
                   {w.totalCredits}
                   <div className="text-ink-3">{w.purchasedCredits} paid · {w.promoCredits} bonus</div>
@@ -124,6 +156,11 @@ export function UsersTab({ data, onChange }: { data: AdminOverviewData; onChange
                 <td><Badge tone={statusTone(w.status)} dot>{w.status}</Badge></td>
                 <td>
                   <div className="flex justify-end gap-1.5">
+                    {w.status === 'active' && (
+                      <Button size="sm" variant="secondary" onClick={() => setVerify({ userId: w.userId, name: w.name, verifiedUntil: w.verifiedUntil })}>
+                        {w.verifiedUntil ? 'Add months' : 'Verify'}
+                      </Button>
+                    )}
                     <Button size="sm" variant="secondary" onClick={() => setGrantFor({ userId: w.userId, name: w.name })}>Bonus</Button>
                     {w.role !== 'admin' && (
                       <Button
@@ -146,6 +183,14 @@ export function UsersTab({ data, onChange }: { data: AdminOverviewData; onChange
         </Table>
       )}
       <NoteDialog request={note} onClose={() => setNote(null)} />
+      <VerifyUserDialog
+        target={verify}
+        onClose={() => setVerify(null)}
+        onDone={async (message) => {
+          setNotice(message);
+          await onChange();
+        }}
+      />
     </div>
   );
 }

@@ -169,6 +169,42 @@ export async function settlePremiumPayment(ctx: AppContext, reference: string, e
   };
 }
 
+/**
+ * Confirms Premium payments that neither the return page nor the webhook settled: the member
+ * paid by bank transfer or USSD, closed the tab, or came back signed out. Paystack is the
+ * judge, as on the return page. Each payment is asked about at most once every two minutes,
+ * for a week if it is pending and two days if Paystack last called it abandoned (a transfer
+ * can still arrive). Safe to run from anywhere, any number of times.
+ */
+export async function reconcilePremiumPayments(ctx: AppContext, opts: { userId?: string; limit?: number } = {}): Promise<{ checked: number; verified: number }> {
+  if (!ctx.paystack.configured) return { checked: 0, verified: 0 };
+  const due = await ctx.db.query<{ payment_ref: string }>(
+    `UPDATE premium_payments SET checked_at = now()
+     WHERE id IN (
+       SELECT id FROM premium_payments
+       WHERE source = 'paystack'
+         AND ((status = 'pending' AND created_at > now() - interval '7 days') OR (status = 'abandoned' AND created_at > now() - interval '2 days'))
+         AND (checked_at IS NULL OR checked_at < now() - interval '2 minutes')
+         AND ($1::text IS NULL OR user_id = $1)
+       ORDER BY created_at DESC
+       LIMIT $2
+       FOR UPDATE SKIP LOCKED
+     )
+     RETURNING payment_ref`,
+    [opts.userId ?? null, opts.limit ?? 20]
+  );
+  let verified = 0;
+  for (const { payment_ref } of due) {
+    try {
+      if ((await settlePremiumPayment(ctx, payment_ref)).status === 'verified') verified++;
+    } catch (err) {
+      console.error('[premium] could not check payment', payment_ref, err instanceof Error ? err.message : err);
+    }
+  }
+  if (verified) console.info('[premium] confirmed on a later check', { verified, checked: due.length });
+  return { checked: due.length, verified };
+}
+
 /** Daily: a reminder five days before Premium ends, and a note when it has ended. Each is sent once per period. */
 export async function sendPremiumReminders(ctx: AppContext): Promise<{ expiring: number; expired: number }> {
   const soon = await ctx.db.query<{ id: string; premium_until: string }>(

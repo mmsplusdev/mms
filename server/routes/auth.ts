@@ -23,6 +23,7 @@ import { HttpError, clientIp, hashIp, makeId, makeRef, parse, randomToken, sha25
 import { rateLimit, recordFraudSignals } from '../services/guards.ts';
 import { emailStaff, emailUser, lagosTime } from '../services/mailer.ts';
 import { getSettings } from '../services/settings.ts';
+import { reconcilePremiumPayments } from '../services/premium.ts';
 import { ensureWallet, getWalletSummary, grantPromoCredits } from '../services/wallet.ts';
 
 export interface UserRow {
@@ -275,6 +276,11 @@ export function createAuthRouter(ctx: AppContext): Router {
       res.json({ user: null, wallet: null });
       return;
     }
+    // A Premium payment nobody confirmed yet (bank transfer, closed tab): ask Paystack again, briefly,
+    // so someone who paid is upgraded on their next visit without anyone stepping in.
+    const recheck = reconcilePremiumPayments(ctx, { userId: req.authUser.id, limit: 2 }).catch(() => undefined);
+    ctx.background(recheck);
+    await Promise.race([recheck, new Promise((resolve) => setTimeout(resolve, 2500))]);
     const user = (await ctx.db.one<UserRow>('SELECT * FROM users WHERE id = $1', [req.authUser.id]))!;
     res.json({ user: toUserDto(user, await loadStaffRoles(ctx.db, user.id)), wallet: await getWalletSummary(ctx.db, user.id) });
   });

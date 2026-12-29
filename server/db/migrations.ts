@@ -893,6 +893,14 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
       CREATE INDEX ad_events_viewer_recent_idx ON ad_events (viewer_key, created_at DESC) WHERE valid;
     `,
   },
+  {
+    id: '007_payment_rechecks',
+    sql: `
+      -- When we last asked Paystack about a payment nobody confirmed, so it is not asked too often.
+      ALTER TABLE premium_payments ADD COLUMN checked_at TIMESTAMPTZ;
+      CREATE INDEX premium_payments_open_idx ON premium_payments (created_at) WHERE status IN ('pending', 'abandoned');
+    `,
+  },
 ];
 
 /** Applies any migrations not yet recorded. Safe to run on every deploy. */

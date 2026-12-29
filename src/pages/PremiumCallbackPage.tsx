@@ -32,7 +32,8 @@ export function PremiumCallbackPage() {
         if (cancelled) return;
         setResult(r);
         if (r.status === 'verified') void refresh();
-        if (r.status === 'pending' && attempts.current < 12) timer = setTimeout(check, 5000);
+        // Every 5 seconds for a minute, then every 20 seconds for about ten minutes in all.
+        if (r.status === 'pending' && attempts.current < 40) timer = setTimeout(check, attempts.current < 12 ? 5000 : 20000);
       } catch (err) {
         if (cancelled) return;
         const data = (err as { data?: Partial<PremiumPaymentResult> }).data;
@@ -83,6 +84,11 @@ export function PremiumCallbackPage() {
             {result ? <Clock className="w-12 h-12 mx-auto text-caution" /> : <div className="flex justify-center"><Spinner /></div>}
             <h1 className="mt-4 text-[24px] font-medium text-ink">{result ? 'Waiting for your bank' : 'Confirming your payment…'}</h1>
             <p className="mt-2 text-[15px] text-ink-2">{result?.message ?? 'This takes a few seconds.'}</p>
+            {result && (
+              <p className="mt-3 text-[13.5px] text-ink-3">
+                You can close this page. Premium switches on by itself as soon as Paystack confirms the payment, and we email you a receipt.
+              </p>
+            )}
           </>
         ) : result.status === 'verified' ? (
           <>

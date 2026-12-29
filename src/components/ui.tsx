@@ -373,7 +373,8 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: Array<
 /** Simple responsive table wrapper. */
 export function Table({ children }: { children: React.ReactNode }) {
   return (
-    <div className="overflow-x-auto -mx-1 px-1">
+    // relative: keeps absolutely placed bits (such as a badge's screen-reader label) inside the scroll box on phones.
+    <div className="relative overflow-x-auto -mx-1 px-1">
       <table className="w-full text-sm text-left [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-[11px] [&_th]:font-semibold [&_th]:uppercase [&_th]:tracking-[0.08em] [&_th]:text-ink-3 [&_th]:border-b [&_th]:border-line [&_td]:px-3 [&_td]:py-3 [&_td]:align-top [&_tbody_tr]:border-t [&_tbody_tr]:border-line [&_tbody_tr:first-child]:border-t-0 [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-surface-2/40">
         {children}
       </table>

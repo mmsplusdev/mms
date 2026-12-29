@@ -7,7 +7,7 @@ import type { AppContext } from '../context.ts';
 import { HttpError, clientIp, hashIp, makeId, parse } from '../http.ts';
 import { AI_PRESETS, type AiProviderRow, assessSubmission, checkBaseUrl, editorReview, listModels, presetFor, testProvider, toProviderDto } from '../services/ai.ts';
 import { audit, rateLimit } from '../services/guards.ts';
-import { aiUsedToday, premiumPlan } from '../services/premium.ts';
+import { aiUsedToday, premiumPlan, reconcilePremiumPayments } from '../services/premium.ts';
 import { adminAreaGuard } from '../services/roles.ts';
 import { encryptSecret, decryptSecret, keyHint } from '../services/secrets.ts';
 import { getSettings, setSetting } from '../services/settings.ts';
@@ -247,7 +247,10 @@ export function createAiRouter(ctx: AppContext): Router {
   router.post('/creator/ai/review', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.authUser!;
     if (!['creator', 'publisher', 'admin'].includes(user.role)) throw new HttpError(403, 'The AI Editor is for writers. Start creating first.');
-    if (!user.premium) throw new HttpError(402, 'The AI Editor comes with Premium. Upgrade to use it.', { needsPremium: true });
+    // Someone who has just paid may not be confirmed yet: ask Paystack before turning them away.
+    if (!user.premium && !(await reconcilePremiumPayments(ctx, { userId: user.id, limit: 2 })).verified) {
+      throw new HttpError(402, 'The AI Editor comes with Premium. Upgrade to use it.', { needsPremium: true });
+    }
     const body = parse(storyBody, req.body);
     const words = `${body.previewContent} ${body.fullContent}`.trim().split(/\s+/).filter(Boolean).length;
     if (words < 60) throw new HttpError(400, 'Write at least 60 words before asking the AI Editor for a review.');
