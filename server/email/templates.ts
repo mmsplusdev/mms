@@ -191,7 +191,7 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
         eyebrow: writer ? 'Your studio is ready' : 'Welcome to MMS PLUS',
         title: writer ? `Let’s get your first story out, ${first(m.name)}` : `Welcome to MMS PLUS, ${first(m.name)}`,
         intro: writer
-          ? 'Your email is confirmed and your creator studio is open. MMS PLUS readers are professionals, students, investors and policy makers who pay for reporting, research and opinion they can trust.'
+          ? 'Your email is confirmed and your creator studio is open. MMS PLUS serves a strategic readership comprising decision-makers, policymakers, professionals, technocrats, industry leaders, investors and other influential stakeholders who shape policies, drive economic activities and influence national development. Its readership cuts across the public and private sectors.'
           : 'Your email is confirmed. MMS PLUS brings you news, investigations, research and expert opinion from writers across Nigeria and Africa, and you only pay for the stories you open.',
         blocks: writer
           ? [
