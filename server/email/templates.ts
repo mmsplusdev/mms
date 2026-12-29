@@ -158,7 +158,7 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
         eyebrow: 'Confirm your email',
         title: `Welcome aboard, ${first(m.name)}`,
         intro: writer
-          ? 'You are one step away from publishing on MMS PLUS, the home for writers, journalists and experts across Nigeria and Africa. Confirm your email address so you can send your first story to the editors.'
+          ? 'You are one step away from publishing on MMS PLUS, where value meets reward and professionals converge for a shared value. Confirm your email address to open your creator studio.'
           : 'You are one step away from compelling stories, trusted journalism and fresh perspectives from Nigeria and Africa. Confirm your email address to finish setting up your account.',
         blocks: [
           { type: 'button', label: 'Confirm my email', href: m.link },
