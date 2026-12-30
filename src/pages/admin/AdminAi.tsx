@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff, KeyRound, Plus, Sparkles, XCircle } from 'lucide-react';
 import { Alert, Badge, Button, Card, errorMessage, Field, Input, Select, Spinner, Stat, statusTone, Table } from '../../components/ui.tsx';
 import { api } from '../../lib/api.ts';
+import { copyText } from '../../lib/clipboard.ts';
 import { date, dateTime, naira, timeAgo } from '../../lib/format.ts';
 import type { AdminPremiumData, AiAdminData, AiProviderDto } from '../../types/mms.ts';
 import { NoteDialog, type NoteRequest, useAdminAction } from './shared.tsx';
@@ -632,7 +633,8 @@ function PaystackHealth({ webhook, mode }: { webhook: AdminPremiumData['webhook'
           size="sm"
           variant="secondary"
           onClick={() => {
-            void navigator.clipboard?.writeText(webhook.url).then(() => {
+            void copyText(webhook.url).then((ok) => {
+              if (!ok) return;
               setCopied(true);
               setTimeout(() => setCopied(false), 2000);
             });

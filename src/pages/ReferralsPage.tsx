@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Share2 } from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
+import { ShareMenu } from '../components/story/ShareMenu.tsx';
+import { copyText } from '../lib/clipboard.ts';
 import { Alert, Avatar, Badge, Button, Card, EmptyState, errorMessage, Page, PageHeader, Skeleton, Stat, Table } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
 import { date } from '../lib/format.ts';
@@ -60,20 +62,10 @@ export function ReferralsPage() {
   }, []);
 
   const copy = async (text: string, what: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyText(text)) {
       setCopied(what);
       setTimeout(() => setCopied(null), 2000);
-    } catch {
-      setError('Your browser blocked copying. Select the link and copy it by hand.');
-    }
-  };
-
-  const share = async () => {
-    if (!data) return;
-    const text = `Join me on MMS PLUS and get ${data.referredWelcomeCredits} free reading credits.`;
-    if (navigator.share) await navigator.share({ title: 'MMS PLUS', text, url: data.referralLink }).catch(() => undefined);
-    else await copy(`${text} ${data.referralLink}`, 'message');
+    } else setError('Your browser blocked copying. Select the link and copy it by hand.');
   };
 
   return (
@@ -115,9 +107,17 @@ export function ReferralsPage() {
                     <Button variant="light" size="lg" onClick={() => copy(data.referralLink, 'link')} className="flex-1 sm:flex-none">
                       {copied === 'link' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />} {copied === 'link' ? 'Copied' : 'Copy'}
                     </Button>
-                    <Button variant="gold" size="lg" onClick={share} className="flex-1 sm:flex-none">
-                      <Share2 className="w-4 h-4" /> {copied === 'message' ? 'Copied' : 'Share'}
-                    </Button>
+                    <div className="flex-1 sm:flex-none [&>div>button]:w-full">
+                      <ShareMenu
+                        title={`Join me on MMS PLUS and get ${data.referredWelcomeCredits} free reading credits.`}
+                        text="MMS PLUS: journalism, research and expert opinion for decision-makers."
+                        url={data.referralLink}
+                        heading="Share your invite"
+                        linkLabel="Your invite link"
+                        variant="gold"
+                        size="lg"
+                      />
+                    </div>
                   </div>
                 </div>
                 <p className="mt-3 text-[13px] text-mist">

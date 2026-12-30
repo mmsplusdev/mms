@@ -145,6 +145,21 @@ export function ArticleEditorPage() {
     }
   };
 
+  // Hooks run before the loading view returns early, so every render calls them in the same order.
+  const aiStory = {
+    articleId: existing?.id ?? null,
+    title: form.title,
+    subtitle: form.subtitle,
+    summary: form.summary,
+    previewContent: form.previewContent,
+    fullContent: form.fullContent,
+    category: form.category,
+    contentType: form.contentType,
+    sourceReferences: form.sourceReferences,
+    tags: form.tags,
+  };
+  const { assist, upgradeModal } = useAiAssist(aiStory);
+
   if (loading)
     return (
       <Page>
@@ -166,19 +181,6 @@ export function ArticleEditorPage() {
   const needsChapter = form.storyFormat === 'chapter' || form.isContinuation;
   const words = `${form.previewContent} ${form.fullContent}`.trim().split(/\s+/).filter(Boolean).length;
   const locked = Boolean(saving) || status === 'archived' || status === 'taken_down' || status === 'declined';
-  const aiStory = {
-    articleId: existing?.id ?? null,
-    title: form.title,
-    subtitle: form.subtitle,
-    summary: form.summary,
-    previewContent: form.previewContent,
-    fullContent: form.fullContent,
-    category: form.category,
-    contentType: form.contentType,
-    sourceReferences: form.sourceReferences,
-    tags: form.tags,
-  };
-  const { assist, upgradeModal } = useAiAssist(aiStory);
 
   return (
     <>

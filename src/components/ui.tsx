@@ -6,7 +6,7 @@ import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from 'lucide-r
  * (canvas, surface, ink, line, brass…), so every piece works in light and dark mode.
  */
 
-type ButtonVariant = 'primary' | 'gold' | 'secondary' | 'ghost' | 'danger' | 'light' | 'outlineLight';
+export type ButtonVariant = 'primary' | 'gold' | 'secondary' | 'ghost' | 'danger' | 'light' | 'outlineLight';
 type ButtonSize = 'sm' | 'md' | 'lg';
 
 const BUTTON_STYLES: Record<ButtonVariant, string> = {
