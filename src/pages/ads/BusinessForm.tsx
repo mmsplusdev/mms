@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { Building2, Check, FileText, Trash2 } from 'lucide-react';
 import { MediaUploadButton } from '../../components/MediaUpload.tsx';
 import { Alert, Button, Card, Field, Input, Select, Textarea } from '../../components/ui.tsx';
+import { BusinessBlurbAssist } from './AdAi.tsx';
 import { ApiError, api, type BusinessInput } from '../../lib/api.ts';
 import {
   BUSINESS_COUNTRIES,
@@ -281,6 +282,18 @@ export function BusinessForm({ account, onSaved, onCancel }: { account?: AdAccou
             <Field label="About the business" hint={`Optional. ${500 - form.description.length} characters left.`}>
               {(id) => <Textarea id={id} rows={3} maxLength={500} value={form.description} onChange={(e) => set('description', e.target.value)} placeholder="What you offer and who you serve." />}
             </Field>
+            <BusinessBlurbAssist
+              request={{
+                businessName: form.businessName,
+                category: form.category,
+                categoryOther: form.categoryOther,
+                website: form.website,
+                city: form.city,
+                country: form.country,
+                description: form.description,
+              }}
+              onUse={(text) => set('description', text.slice(0, 500))}
+            />
           </>
         )}
 

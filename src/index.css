@@ -36,6 +36,8 @@
   --caution-soft: #faefda;
   --info: #1d4f91;
   --info-soft: #e5edf8;
+  /* The verified badge: a bright, solid blue. */
+  --verified: #1877f2;
   --focus: #0b1933;
   color-scheme: light;
 }
@@ -69,6 +71,7 @@
   --caution-soft: #29200f;
   --info: #8db4ec;
   --info-soft: #111f37;
+  --verified: #3b8ef6;
   --focus: #e5c76b;
   color-scheme: dark;
 }
@@ -102,6 +105,7 @@
   --color-caution-soft: var(--caution-soft);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
+  --color-verified: var(--verified);
 }
 
 @theme {

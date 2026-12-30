@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { alertLowBalances } from '../server/services/campaigns.ts';
 import { checkAdLink, checkPhone, checkRegistration, checkWebsite } from '../src/lib/businessValidation.ts';
-import { startTestServer, type TestClient, type TestServer } from './helpers.ts';
+import { FAKE_AI_REPLIES, startTestServer, type TestClient, type TestServer } from './helpers.ts';
 
 /** The AI Editor and its providers, Premium membership, and the advertising improvements. */
 
@@ -599,5 +599,110 @@ describe('ad balance refunds', () => {
     await alertLowBalances(srv.ctx);
     assert.equal((await srv.db.one<{ at: string | null }>('SELECT low_balance_alerted_at AS at FROM ad_accounts WHERE id = $1', [biz.id]))?.at, null, 'reset once above the line');
     await srv.db.query("UPDATE campaigns SET status = 'completed' WHERE id = 'cmp-harbourline-clearing'");
+  });
+});
+
+describe('AI writing help for advertisers', () => {
+  test('a business sees the AI tools; without Premium it is asked to upgrade, with Premium it gets drafts', async () => {
+    const tolu = await as('advertiser@mmsplus.ng');
+    const me = (await tolu.get('/api/auth/me')).json.user;
+    assert.notEqual(me.premium?.active, true, 'the advertiser starts without Premium');
+    const biz = (await tolu.get('/api/ads/accounts')).json.accounts.find((a: { kind: string }) => a.kind === 'business');
+    const ask = {
+      accountId: biz.id,
+      objective: 'leads',
+      format: 'image',
+      brief: 'Customs clearing at Apapa within 48 hours',
+      headline: '',
+      body: '',
+      ctaLabel: 'Learn more',
+      destinationUrl: 'harbourline.ng/quote?utm_source=mmsplus',
+      articleId: null,
+    };
+    srv.ai.calls.length = 0;
+    // Like the writers' tools: the invitation to upgrade comes first, whatever else is missing.
+    const free = await tolu.post('/api/ads/ai/copy', ask);
+    assert.equal(free.status, 402, free.text);
+    assert.equal(free.json.needsPremium, true);
+    const freeBlurb = await tolu.post('/api/ads/ai/describe', { businessName: '', category: '' });
+    assert.equal(freeBlurb.status, 402, freeBlurb.text);
+    assert.equal(freeBlurb.json.needsPremium, true);
+    assert.equal(srv.ai.calls.length, 0, 'nothing reaches the AI without Premium');
+
+    const admin = await as('admin@mmsplus.ng');
+    const granted = await admin.post('/api/admin/premium/grant', { userId: me.id, months: 3, note: 'Advertiser on Premium' });
+    assert.equal(granted.status, 201, granted.text);
+    const r = await tolu.post('/api/ads/ai/copy', ask);
+    assert.equal(r.status, 200, r.text);
+    const [first, second, third] = r.json.copy.options;
+    assert.equal(r.json.copy.options.length, 3);
+    assert.deepEqual(first, { headline: 'Clear your cargo at Apapa in 48 hours', body: 'We handle the customs paperwork so your goods leave the port sooner.', ctaLabel: 'Get a quote' });
+    const long = (FAKE_AI_REPLIES.ad_copy as { options: Array<{ headline: string }> }).options[1].headline;
+    assert.ok(second.headline.length <= 90 && long.startsWith(second.headline) && long[second.headline.length] === ' ', `cut at a word: ${second.headline}`);
+    assert.ok(second.ctaLabel.length <= 24, 'buttons fit');
+    assert.equal(third.ctaLabel, 'Learn more', 'an empty button gets the usual label');
+    assert.equal(r.json.copy.note, 'Add a price or a turnaround you can promise.');
+    assert.equal(r.json.copy.remainingToday, 199, 'the same allowance as writers’ writing help');
+    const sent = srv.ai.calls.at(-1)!.body;
+    assert.equal(sent.response_format.json_schema.name, 'ad_copy');
+    assert.match(sent.messages[0].content, /ARCON/);
+    assert.match(sent.messages[0].content, /Never invent prices/);
+    const prompt: string = sent.messages[1].content;
+    assert.match(prompt, new RegExp(`^Business: ${biz.businessName}$`, 'm'), 'it works from the business on file');
+    assert.match(prompt, /Customs clearing at Apapa within 48 hours/);
+    assert.match(prompt, /^Where readers go: harbourline\.ng\/quote$/m, 'the link without its tracking tags');
+    assert.match(prompt, /^Goal of the ad: Leads/m);
+
+    const improve = await tolu.post('/api/ads/ai/copy', { ...ask, brief: '', headline: 'Fast customs clearing', body: 'Call us.' });
+    assert.equal(improve.status, 200, improve.text);
+    assert.match(srv.ai.calls.at(-1)!.body.messages[1].content, /The advertiser's draft, to improve on:\nHeadline: Fast customs clearing\nText: Call us\./);
+    assert.equal((await tolu.post('/api/ads/ai/copy', { ...ask, format: 'sponsored_story' })).status, 400, 'a sponsored story needs the story');
+    assert.equal((await tolu.post('/api/ads/ai/copy', { ...ask, brief: 'x'.repeat(601) })).status, 400);
+
+    // Only the people who write the business's ads.
+    const amaka = await as('reader@mmsplus.ng');
+    assert.equal((await amaka.post('/api/ads/ai/copy', ask)).status, 404, 'not her business');
+    await tolu.post(`/api/ads/accounts/${biz.id}/members`, { email: 'reader@mmsplus.ng', role: 'viewer' });
+    assert.equal((await amaka.post('/api/ads/ai/copy', ask)).status, 403, 'viewers only see reports');
+    const amakaId = (await srv.db.one<{ id: string }>("SELECT id FROM users WHERE email = 'reader@mmsplus.ng'"))!.id;
+    await tolu.delete(`/api/ads/accounts/${biz.id}/members/${amakaId}`);
+    // Premium is personal: a new manager without it is asked to upgrade.
+    const bola = srv.client();
+    const reg = await bola.post('/api/auth/register', { name: 'Bola Manager', email: 'bola@example.com', password: 'bola-password-1', acceptTerms: true });
+    assert.equal(reg.status, 201, reg.text);
+    await tolu.post(`/api/ads/accounts/${biz.id}/members`, { email: 'bola@example.com', role: 'manager' });
+    const manager = await bola.post('/api/ads/ai/copy', ask);
+    assert.equal(manager.status, 402, 'a manager without Premium is asked to upgrade');
+    assert.equal(manager.json.needsPremium, true);
+    await tolu.delete(`/api/ads/accounts/${biz.id}/members/${reg.json.user.id}`);
+  });
+
+  test('the AI drafts the business description from the details on the form', async () => {
+    const tolu = await as('advertiser@mmsplus.ng');
+    const d = await tolu.post('/api/ads/ai/describe', { businessName: 'Harbourline Logistics', category: 'Logistics and haulage', city: 'Lagos', country: 'NG', description: 'we clear goods at the ports' });
+    assert.equal(d.status, 200, d.text);
+    assert.deepEqual(d.json.blurb.options, ['We clear goods through Apapa and Tin Can ports for importers across Lagos.', 'Harbourline clears goods for importers in Lagos.']);
+    const prompt: string = srv.ai.calls.at(-1)!.body.messages[1].content;
+    assert.equal(srv.ai.calls.at(-1)!.body.response_format.json_schema.name, 'business_blurb');
+    assert.match(prompt, /^Based in: Lagos, Nigeria$/m);
+    assert.match(prompt, /The owner's draft:\nwe clear goods at the ports/);
+    assert.match(srv.ai.calls.at(-1)!.body.messages[0].content, /Never invent years/);
+    assert.equal((await tolu.post('/api/ads/ai/describe', { businessName: 'Harbourline', category: '' })).status, 400, 'it needs the name and what the business does');
+    assert.equal((await tolu.post('/api/ads/ai/describe', { businessName: 'Harbourline', category: 'Other', categoryOther: '' })).status, 400);
+
+    // Counted on its own, with its own daily allowance.
+    const toluId = (await srv.db.one<{ id: string }>("SELECT id FROM users WHERE email = 'advertiser@mmsplus.ng'"))!.id;
+    const counted = await srv.db.query<{ feature: string; n: number }>("SELECT feature, count(*)::int AS n FROM ai_usage WHERE user_id = $1 AND ok GROUP BY feature", [toluId]);
+    assert.deepEqual(counted.map((c) => [c.feature, c.n]), [['ad_assist', 3]]);
+    const admin = await as('admin@mmsplus.ng');
+    assert.ok((await admin.get('/api/admin/ai')).json.usage.last30.adAssists >= 3);
+    await srv.db.query(
+      "INSERT INTO ai_usage (id, user_id, feature, ok) SELECT 'aiu-cap-' || g, $1, 'ad_assist', true FROM generate_series(1, 197) g",
+      [toluId]
+    );
+    const capped = await tolu.post('/api/ads/ai/describe', { businessName: 'Harbourline Logistics', category: 'Logistics and haulage' });
+    assert.equal(capped.status, 429, capped.text);
+    assert.match(capped.json.error, /today’s 200 AI writing helps/);
+    await srv.db.query("DELETE FROM ai_usage WHERE id LIKE 'aiu-cap-%'");
   });
 });

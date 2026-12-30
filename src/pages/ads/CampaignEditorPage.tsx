@@ -26,6 +26,7 @@ import {
   type DeviceTarget,
   type Placement,
 } from '../../types/mms.ts';
+import { AdCopyAssist } from './AdAi.tsx';
 import { goToCheckout, SlotPreview } from './shared.tsx';
 
 type Form = Omit<CampaignInput, 'startsAt' | 'endsAt'> & { startsAt: string; endsAt: string };
@@ -292,6 +293,20 @@ export function CampaignEditorPage() {
                     }}
                   />
                 )}
+                <AdCopyAssist
+                  request={{
+                    accountId: form.accountId ?? '',
+                    objective: form.objective,
+                    format: form.format,
+                    headline: form.headline,
+                    body: form.body,
+                    ctaLabel: form.ctaLabel,
+                    destinationUrl: form.destinationUrl,
+                    articleId: sponsoredAd ? (form.articleId ?? null) : null,
+                  }}
+                  blocked={!form.accountId ? 'Choose the business account in step 1 first.' : sponsoredAd && !form.articleId ? 'Choose the story to sponsor first.' : null}
+                  onUse={(o) => setForm((f) => (f ? { ...f, headline: o.headline, body: o.body, ctaLabel: o.ctaLabel } : f))}
+                />
                 <Field label={sponsoredAd ? 'Headline (optional)' : 'Headline'} hint={sponsoredAd ? 'Leave empty to use the story’s own title.' : `${90 - form.headline.length} characters left`}>
                   {(fid) => <Input id={fid} value={form.headline} maxLength={90} onChange={(e) => set('headline', e.target.value)} placeholder={sponsoredAd ? picked?.title : undefined} />}
                 </Field>

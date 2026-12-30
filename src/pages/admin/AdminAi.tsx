@@ -11,6 +11,7 @@ import { type VerifyTarget, VerifyUserDialog } from './VerifyUserDialog.tsx';
 const FEATURE_LABEL: Record<string, string> = {
   editor_review: 'AI Editor review',
   editor_assist: 'Writing help',
+  ad_assist: 'Ad writing help',
   editorial_assessment: 'Submission assessment',
   connection_test: 'Connection test',
 };
@@ -102,7 +103,7 @@ export function AiPremiumTab() {
         <h2 className="font-sans text-[15px] font-semibold text-ink mb-3">AI usage</h2>
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
           <Stat label="Requests, last 30 days" value={data.usage.last30.total.toLocaleString('en-NG')} hint={`${data.usage.today} today`} />
-          <Stat label="AI Editor reviews" value={data.usage.last30.editorReviews.toLocaleString('en-NG')} hint={`${data.usage.last30.assists.toLocaleString('en-NG')} writing helps`} />
+          <Stat label="AI Editor reviews" value={data.usage.last30.editorReviews.toLocaleString('en-NG')} hint={`${data.usage.last30.assists.toLocaleString('en-NG')} writing helps · ${data.usage.last30.adAssists.toLocaleString('en-NG')} for advertisers`} />
           <Stat label="Submission assessments" value={data.usage.last30.assessments.toLocaleString('en-NG')} />
           <Stat
             label="Failed"
@@ -356,7 +357,7 @@ function PremiumSettings({ data, onSaved }: { data: AiAdminData; onSaved: () => 
       <div className="mt-4 grid sm:grid-cols-3 gap-4">
         <Field label="Price per month (₦)">{(id) => <Input id={id} type="number" min={100} step={100} value={f.monthlyNaira} onChange={(e) => set('monthlyNaira', e.target.value)} />}</Field>
         <Field label="Price per month (US$)">{(id) => <Input id={id} type="number" min={0.5} step={0.5} value={f.monthlyUsd} onChange={(e) => set('monthlyUsd', e.target.value)} />}</Field>
-        <Field label="AI Editor reviews per member per day" hint={`Writing help in the editor: ${(Number(f.aiDailyLimit) || 0) * 10} a day, ten for each review.`}>
+        <Field label="AI Editor reviews per member per day" hint={`Writing help in the editor: ${(Number(f.aiDailyLimit) || 0) * 10} a day, ten for each review. Premium advertisers get the same number for their ads.`}>
           {(id) => <Input id={id} type="number" min={1} max={500} value={f.aiDailyLimit} onChange={(e) => set('aiDailyLimit', e.target.value)} />}
         </Field>
         <Field label="Shortest plan (months)">{(id) => <Input id={id} type="number" min={1} max={24} value={f.minMonths} onChange={(e) => set('minMonths', e.target.value)} />}</Field>

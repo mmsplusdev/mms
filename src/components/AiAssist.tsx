@@ -1,36 +1,27 @@
 import { useCallback, useRef, useState } from 'react';
-import { BadgeCheck, Check, ExternalLink, Loader2, Sparkles } from 'lucide-react';
+import { Check, ExternalLink, Loader2, Sparkles } from 'lucide-react';
 import { Alert, Button, buttonClass, errorMessage, Modal } from './ui.tsx';
 import { api, ApiError, type AiStoryInput } from '../lib/api.ts';
 import { useSession } from '../lib/session.tsx';
+import { VerifiedMark } from './VerifiedBadge.tsx';
 import type { AiAssistAction, AiAssistResult } from '../types/mms.ts';
 
 /**
- * AI writing help in the story editor. Every writer sees it; it works for Premium writers, and
- * anyone else who presses it is invited to upgrade. The server decides who is Premium, so
- * someone who has just paid in another tab is let straight in.
+ * Every AI tool is part of Premium, for writers and advertisers alike. Everyone sees the tools;
+ * anyone without Premium who presses one is invited to upgrade. The server decides who is
+ * Premium, so someone who has just paid in another tab is let straight in.
  */
-export interface AiAssistApi {
-  /** False until an administrator has switched an AI provider on. */
-  available: boolean;
-  premium: boolean;
-  /** Null when the writer was asked to upgrade instead; throws on any other problem. */
-  run: (action: AiAssistAction, passage?: string) => Promise<AiAssistResult | null>;
-}
-
-export function useAiAssist(story: AiStoryInput): { assist: AiAssistApi; upgradeModal: React.ReactNode } {
+export function usePremiumAi(audience: UpgradeAudience = 'writer') {
   const { user, settings, refresh } = useSession();
   const premium = Boolean(user?.premium?.active);
-  const [upgrade, setUpgrade] = useState<'new' | 'ended' | null>(null);
-  // Always the latest draft, without re-creating the callback on every keystroke.
-  const storyRef = useRef(story);
-  storyRef.current = story;
   const hadPremium = premium || Boolean(user?.premium?.until);
+  const [upgrade, setUpgrade] = useState<'new' | 'ended' | null>(null);
 
-  const run = useCallback(
-    async (action: AiAssistAction, passage = '') => {
+  /** Runs an AI request; null when the member was asked to upgrade instead. Throws on any other problem. */
+  const gate = useCallback(
+    async <T,>(call: () => Promise<T>): Promise<T | null> => {
       try {
-        const r = (await api.aiAssist(action, storyRef.current, passage)).assist;
+        const r = await call();
         if (!premium) void refresh();
         return r;
       } catch (err) {
@@ -44,33 +35,84 @@ export function useAiAssist(story: AiStoryInput): { assist: AiAssistApi; upgrade
     },
     [premium, hadPremium, refresh]
   );
+  /** For when the request cannot even be sent yet: invite the member to upgrade straight away. */
+  const askToUpgrade = useCallback(() => setUpgrade(hadPremium ? 'ended' : 'new'), [hadPremium]);
 
   return {
-    assist: { available: Boolean(settings?.aiEditorAvailable), premium, run },
-    upgradeModal: <PremiumUpgradeModal reason={upgrade} onClose={() => setUpgrade(null)} />,
+    available: Boolean(settings?.aiEditorAvailable),
+    premium,
+    gate,
+    askToUpgrade,
+    upgradeModal: <PremiumUpgradeModal reason={upgrade} audience={audience} onClose={() => setUpgrade(null)} />,
   };
 }
 
-/** The invitation to upgrade, shared by the AI Editor panel and the writing tools. */
-export function PremiumUpgradeModal({ reason, onClose }: { reason: 'new' | 'ended' | null; onClose: () => void }) {
+/** AI writing help in the story editor. */
+export interface AiAssistApi {
+  /** False until an administrator has switched an AI provider on. */
+  available: boolean;
+  premium: boolean;
+  /** Null when the writer was asked to upgrade instead; throws on any other problem. */
+  run: (action: AiAssistAction, passage?: string) => Promise<AiAssistResult | null>;
+}
+
+export function useAiAssist(story: AiStoryInput): { assist: AiAssistApi; upgradeModal: React.ReactNode } {
+  const { available, premium, gate, upgradeModal } = usePremiumAi('writer');
+  // Always the latest draft, without re-creating the callback on every keystroke.
+  const storyRef = useRef(story);
+  storyRef.current = story;
+  const run = useCallback(
+    (action: AiAssistAction, passage = '') => gate(async () => (await api.aiAssist(action, storyRef.current, passage)).assist),
+    [gate]
+  );
+  return { assist: { available, premium, run }, upgradeModal };
+}
+
+type UpgradeAudience = 'writer' | 'advertiser';
+
+const UPGRADE_COPY: Record<UpgradeAudience, { intro: string; perks: string[]; without: string; stays: string }> = {
+  writer: {
+    intro: 'The AI tools in the editor are part of Premium:',
+    perks: [
+      'Headline, subtitle and summary ideas from your story',
+      'Improve, correct, shorten, expand or continue any passage',
+      'A full review of your draft, with line edits you can apply',
+    ],
+    without: 'Without Premium, your story still gets a full review by our human editors.',
+    stays: 'this draft stays open',
+  },
+  advertiser: {
+    intro: 'The AI tools for advertisers are part of Premium:',
+    perks: [
+      'Your ad drafted in three versions: headline, text and button',
+      'Your own draft improved, keeping your facts',
+      'Your business description written or polished',
+    ],
+    without: 'Without Premium, you can still write your ads yourself. Our editors review every ad before it runs.',
+    stays: 'this page stays open',
+  },
+};
+
+/** The invitation to upgrade, shared by every AI tool. */
+export function PremiumUpgradeModal({ reason, onClose, audience = 'writer' }: { reason: 'new' | 'ended' | null; onClose: () => void; audience?: UpgradeAudience }) {
   const { settings } = useSession();
   const plan = settings?.premiumPlan;
+  const copy = UPGRADE_COPY[audience];
   return (
     <Modal open={reason !== null} onClose={onClose} title={reason === 'ended' ? 'Renew Premium to use the AI tools' : 'Upgrade to use the AI tools'} width="max-w-md">
       <div className="space-y-4 text-[14px] text-ink-2">
-        <p className="leading-relaxed">{reason === 'ended' ? 'Your Premium has ended. ' : ''}The AI tools in the editor are part of Premium:</p>
+        <p className="leading-relaxed">
+          {reason === 'ended' ? 'Your Premium has ended. ' : ''}
+          {copy.intro}
+        </p>
         <ul className="space-y-1.5">
-          {[
-            'Headline, subtitle and summary ideas from your story',
-            'Improve, correct, shorten, expand or continue any passage',
-            'A full review of your draft, with line edits you can apply',
-          ].map((x) => (
+          {copy.perks.map((x) => (
             <li key={x} className="flex gap-2">
               <Check className="w-4 h-4 mt-0.5 text-positive shrink-0" /> {x}
             </li>
           ))}
           <li className="flex gap-2">
-            <BadgeCheck className="w-4 h-4 mt-0.5 text-info shrink-0" /> A verified badge beside your name
+            <VerifiedMark className="w-4 h-4 mt-0.5" /> A verified badge beside your name
           </li>
         </ul>
         {plan && (
@@ -82,13 +124,13 @@ export function PremiumUpgradeModal({ reason, onClose }: { reason: 'new' | 'ende
             </span>
           </div>
         )}
-        <p className="text-[13px] text-ink-3">Without Premium, your story still gets a full review by our human editors.</p>
+        <p className="text-[13px] text-ink-3">{copy.without}</p>
         <div className="space-y-2">
           <a href="/premium" target="_blank" rel="noopener" className={buttonClass('gold', 'md', 'w-full')} onClick={onClose}>
             {reason === 'ended' ? 'Renew Premium' : 'Get Premium'}
             <ExternalLink className="w-4 h-4 ml-1.5" aria-hidden="true" />
           </a>
-          <p className="text-center text-xs text-ink-3">Opens in a new tab, so this draft stays open. Come back when you are done and try again: Premium switches on as soon as the payment is confirmed.</p>
+          <p className="text-center text-xs text-ink-3">Opens in a new tab, so {copy.stays}. Come back when you are done and try again: Premium switches on as soon as the payment is confirmed.</p>
           <Button variant="ghost" size="sm" className="w-full" onClick={onClose}>
             Not now
           </Button>
@@ -98,25 +140,27 @@ export function PremiumUpgradeModal({ reason, onClose }: { reason: 'new' | 'ende
   );
 }
 
-/** The small gold pill that starts an AI action. Shows "Premium" to writers without it. */
+/** The small gold pill that starts an AI action. Shows "Premium" to members without it. */
 export function AiButton({
   assist,
   busy,
   onClick,
   children,
   pressed,
+  disabled,
 }: {
-  assist: AiAssistApi;
+  assist: Pick<AiAssistApi, 'available' | 'premium'>;
   busy?: boolean;
   onClick: () => void;
   children: React.ReactNode;
   pressed?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      disabled={busy || !assist.available}
+      disabled={busy || disabled || !assist.available}
       aria-pressed={pressed}
       title={assist.available ? undefined : 'The AI tools are being set up.'}
       className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-sans text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${

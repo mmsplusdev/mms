@@ -209,6 +209,10 @@ function BusinessSignup({ onCreated }: { onCreated: () => void }) {
             <strong className="text-paper">Verified first.</strong> We check every business before its ads run, usually within one working day. You can prepare ads meanwhile.
           </p>
           <p>
+            <strong className="text-paper">AI writing help with Premium.</strong> The AI drafts your ad and your business description from a few words. You choose a version
+            and change what you like.
+          </p>
+          <p>
             <strong className="text-paper">Pay for what is seen.</strong> We count an impression when half the ad is on screen for a second, and filter bots and repeat views.
           </p>
           <p>

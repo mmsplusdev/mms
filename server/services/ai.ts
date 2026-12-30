@@ -6,9 +6,9 @@ import { HttpError, makeId } from '../http.ts';
 import { decryptSecret } from './secrets.ts';
 
 /**
- * AI for the AI Editor (Premium writers) and the editors' first assessment of Premium
- * submissions. The provider is chosen in the admin dashboard and can be switched at any time;
- * Meta Muse is the default. Two request formats cover nearly every provider: the
+ * AI for the AI Editor (Premium writers), writing help for advertisers, and the editors' first
+ * assessment of Premium submissions. The provider is chosen in the admin dashboard and can be
+ * switched at any time; Meta Muse is the default. Two request formats cover nearly every provider: the
  * OpenAI-compatible Chat Completions format (Meta, OpenAI, Gemini, OpenRouter, Vercel AI
  * Gateway and others) and Anthropic's Messages format.
  */
@@ -150,7 +150,7 @@ export async function aiAvailable(ctx: AppContext): Promise<boolean> {
   return Boolean(p && p.model && decryptSecret(ctx.config.settingsSecret, p.api_key_enc));
 }
 
-type Feature = 'editor_review' | 'editor_assist' | 'editorial_assessment' | 'connection_test';
+type Feature = 'editor_review' | 'editor_assist' | 'ad_assist' | 'editorial_assessment' | 'connection_test';
 
 export interface AiRequest {
   feature: Feature;
@@ -635,6 +635,149 @@ export async function editorAssist(
     .map((o) => (typeof o === 'string' ? cleanOption(o, oneLine).slice(0, limit) : ''))
     .filter(Boolean)
     .slice(0, spec.count);
+  if (!options.length) throw new HttpError(502, 'The AI did not suggest anything this time. Try again.');
+  return { options, note: asStr(d.note, 300) };
+}
+
+// ---------------------------------------------------------------------------
+// Writing help for advertisers: the ad itself, and the business description
+// ---------------------------------------------------------------------------
+
+/** The rules every ad on MMS PLUS keeps, whoever writes it. */
+const AD_RULES = [
+  'Ads on MMS PLUS are labelled Advertisement and appear beside journalism. They must be honest, clear and professional, in line with the Advertising Regulatory Council of Nigeria (ARCON) code.',
+  'Use only facts the advertiser gave. Never invent prices, discounts, dates, awards, rankings, statistics, clients, licences or testimonials.',
+  'No guarantees of returns or results, no "best" or "No. 1" unless the advertiser said so, no pressure tactics and no ALL CAPS.',
+  'Use the British English spelling Nigerian newspapers use.',
+];
+
+/** Cuts text to a length at a word boundary, without a dangling comma or dash. */
+function fitTo(text: string, max: number): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max + 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > max * 0.6 ? cut.slice(0, space) : t.slice(0, max)).replace(/[\s,;:–—-]+$/, '');
+}
+
+const AD_COPY_SCHEMA = {
+  type: 'object',
+  properties: {
+    options: {
+      type: 'array',
+      items: { type: 'object', properties: { headline: str, body: str, ctaLabel: str }, required: ['headline', 'body', 'ctaLabel'], additionalProperties: false },
+    },
+    note: str,
+  },
+  required: ['options', 'note'],
+  additionalProperties: false,
+};
+
+export interface AdForAi {
+  businessName: string;
+  category: string;
+  about: string;
+  website: string;
+  objective: string;
+  format: string;
+  brief: string;
+  headline: string;
+  body: string;
+  ctaLabel: string;
+  destination: string;
+  story: { title: string; subtitle: string; summary: string } | null;
+}
+
+/** Three ad options (headline, text and button) from the business details and the brief. */
+export async function adCopy(ctx: AppContext, userId: string, ad: AdForAi): Promise<{ options: Array<{ headline: string; body: string; ctaLabel: string }>; note: string }> {
+  const drafted = ad.headline || ad.body;
+  const out = await callAi(ctx, {
+    feature: 'ad_assist',
+    userId,
+    schemaName: 'ad_copy',
+    schema: AD_COPY_SCHEMA,
+    maxTokens: 900,
+    system: [
+      `You write advertising copy for businesses that advertise on MMS PLUS. ${READERSHIP}`,
+      'Write for busy professionals: concrete, specific and calm. Say what is offered, to whom, and the next step.',
+      ...AD_RULES,
+      'headline: sentence case, under 90 characters (aim for 40 to 70), no full stop unless it is a question.',
+      'body: one or two sentences, under 240 characters, adding what the headline leaves out.',
+      'ctaLabel: the button, one to three words, under 24 characters, matching the goal: for example Learn more, Get a quote, Book a call, Chat on WhatsApp, Visit our site.',
+      'Write 3 options that take different angles, such as the benefit, the offer and the problem solved.',
+      'note: one short sentence for the advertiser, for example a fact they could add to make the ad stronger. Leave it empty if there is nothing to say.',
+    ].join('\n'),
+    prompt: [
+      `Business: ${ad.businessName}`,
+      `What it does: ${ad.category}`,
+      ad.about ? `About the business: ${ad.about}` : null,
+      ad.website ? `Website: ${ad.website}` : null,
+      `Goal of the ad: ${ad.objective}`,
+      `Format: ${ad.format}`,
+      ad.destination ? `Where readers go: ${ad.destination}` : null,
+      ad.story ? `The ad puts this published MMS PLUS story in front of readers. Headline: ${ad.story.title}${ad.story.subtitle ? `\nStandfirst: ${ad.story.subtitle}` : ''}${ad.story.summary ? `\nSummary: ${ad.story.summary}` : ''}` : null,
+      ad.brief ? `\nWhat the advertiser wants to promote, in their words:\n${ad.brief}` : '\nThe advertiser gave no brief: promote the business itself.',
+      drafted ? `\nThe advertiser's draft, to improve on:\nHeadline: ${ad.headline || '(none)'}\nText: ${ad.body || '(none)'}\nButton: ${ad.ctaLabel || '(none)'}` : null,
+    ]
+      .filter((l) => l !== null)
+      .join('\n'),
+  });
+  const d = (out.data ?? {}) as Record<string, unknown>;
+  const options = (Array.isArray(d.options) ? d.options : [])
+    .map((o) => {
+      const x = (o ?? {}) as Record<string, unknown>;
+      return {
+        headline: fitTo(cleanOption(asStr(x.headline, 400), true), 90),
+        body: fitTo(cleanOption(asStr(x.body, 800), true), 240),
+        ctaLabel: fitTo(cleanOption(asStr(x.ctaLabel, 80), true).replace(/[.!]+$/, ''), 24),
+      };
+    })
+    .filter((o) => o.headline && o.body)
+    .slice(0, 3);
+  if (!options.length) throw new HttpError(502, 'The AI did not suggest anything this time. Try again.');
+  return { options: options.map((o) => ({ ...o, ctaLabel: o.ctaLabel || 'Learn more' })), note: asStr(d.note, 300) };
+}
+
+export interface BusinessForAi {
+  businessName: string;
+  category: string;
+  city: string;
+  country: string;
+  website: string;
+  description: string;
+}
+
+/** Two versions of the short "About the business" text the editors read when they verify a business. */
+export async function businessBlurb(ctx: AppContext, userId: string, b: BusinessForAi): Promise<{ options: string[]; note: string }> {
+  const out = await callAi(ctx, {
+    feature: 'ad_assist',
+    userId,
+    schemaName: 'business_blurb',
+    schema: ASSIST_SCHEMA,
+    maxTokens: 700,
+    system: [
+      `You help businesses set up their advertiser profile on MMS PLUS. ${READERSHIP}`,
+      'Write the "About the business" text: what the business offers and who it serves, plainly and factually, in the first person plural ("We…") or about the business by name.',
+      'Editors read it when they verify the business, so it must be accurate. Use only the details given. Never invent years, sizes, clients, awards, licences, locations or figures.',
+      'Use the British English spelling Nigerian newspapers use. Plain text, no Markdown, no quotation marks.',
+      'Write 2 options, each under 500 characters (aim for 200 to 350). If the owner wrote a draft, improve it and keep its facts. If there is little to go on, keep it short and general.',
+      'note: one short sentence, for example what the owner could add (services, customers, years in business). Leave it empty if there is nothing to say.',
+    ].join('\n'),
+    prompt: [
+      `Business: ${b.businessName}`,
+      `What it does: ${b.category}`,
+      [b.city, b.country].filter(Boolean).length ? `Based in: ${[b.city, b.country].filter(Boolean).join(', ')}` : null,
+      b.website ? `Website: ${b.website}` : null,
+      b.description ? `\nThe owner's draft:\n${b.description}` : '\nThe owner has not written anything yet.',
+    ]
+      .filter((l) => l !== null)
+      .join('\n'),
+  });
+  const d = (out.data ?? {}) as Record<string, unknown>;
+  const options = (Array.isArray(d.options) ? d.options : [])
+    .map((o) => (typeof o === 'string' ? fitTo(cleanOption(o, true), 500) : ''))
+    .filter(Boolean)
+    .slice(0, 2);
   if (!options.length) throw new HttpError(502, 'The AI did not suggest anything this time. Try again.');
   return { options, note: asStr(d.note, 300) };
 }

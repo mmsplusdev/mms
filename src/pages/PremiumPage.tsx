@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { BadgeCheck, Check, Receipt, Sparkles, UserRoundCheck } from 'lucide-react';
-import { VerifiedBadge } from '../components/VerifiedBadge.tsx';
+import { Check, Receipt, Sparkles, UserRoundCheck } from 'lucide-react';
+import { VerifiedBadge, VerifiedMark } from '../components/VerifiedBadge.tsx';
 import { Alert, Badge, Button, Card, errorMessage, Page, PageHeader, Skeleton, statusTone, Table } from '../components/ui.tsx';
 import { api } from '../lib/api.ts';
 import { date, naira } from '../lib/format.ts';
@@ -65,8 +65,8 @@ export function PremiumPage() {
   return (
     <Page>
       <PageHeader eyebrow="Premium" title={active ? 'Your Premium membership' : 'Get verified with Premium'}>
-        A verified badge beside your name across MMS PLUS, and the AI Editor in your writing studio. Free writers keep the human editors; Premium adds an AI first read
-        and stays with the same editors for the final decision.
+        A verified badge beside your name across MMS PLUS, and the AI tools: the AI Editor in your writing studio, and AI ad writing in the Ads Manager. Free writers
+        keep the human editors; Premium adds an AI first read and stays with the same editors for the final decision.
       </PageHeader>
 
       {active && (
@@ -82,18 +82,18 @@ export function PremiumPage() {
         <div className="space-y-6">
           <div className="grid sm:grid-cols-3 gap-4">
             {[
-              { icon: BadgeCheck, title: 'Verified badge', text: 'Shown beside your name on stories, your author page and in search.' },
+              { icon: null, title: 'Verified badge', text: 'Shown beside your name on stories, your author page and in search.' },
               {
                 icon: Sparkles,
-                title: 'AI Editor',
+                title: 'AI tools',
                 text: settings?.aiEditorAvailable
-                  ? `A detailed AI review of your draft: score, line edits, headlines and a summary. Up to ${view.ai.dailyLimit} a day.`
-                  : 'A detailed AI review of your draft. Switching on soon.',
+                  ? `A detailed AI review of your draft (up to ${view.ai.dailyLimit} a day) and writing help in the editor. For businesses, your ads and business description drafted for you.`
+                  : 'The AI Editor for your drafts, and AI ad writing for businesses. Switching on soon.',
               },
               { icon: UserRoundCheck, title: 'Faster editorial read', text: 'Editors see an AI assessment of your submission next to it, so they can decide sooner.' },
             ].map((b) => (
               <Card key={b.title} className="p-5">
-                <b.icon className="w-5 h-5 text-brass-ink" />
+                {b.icon ? <b.icon className="w-5 h-5 text-brass-ink" /> : <VerifiedMark className="w-5 h-5" />}
                 <div className="mt-3 text-[15px] font-semibold text-ink">{b.title}</div>
                 <p className="mt-1 text-[13.5px] text-ink-2 leading-relaxed">{b.text}</p>
               </Card>

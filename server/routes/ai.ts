@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { AiAdminData, AiAssistResult, AiEditorReview } from '../../src/types/mms.ts';
-import { AI_ASSIST_ACTIONS, ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
+import { countryName } from '../../src/lib/businessValidation.ts';
+import type { AdCopyResult, AiAdminData, AiAssistResult, AiEditorReview, BusinessBlurbResult } from '../../src/types/mms.ts';
+import { AD_FORMATS, AD_OBJECTIVES, AI_ASSIST_ACTIONS, ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
 import { type AuthedRequest, requireAuth } from '../auth.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, clientIp, hashIp, makeId, parse } from '../http.ts';
@@ -9,7 +10,9 @@ import {
   AI_PRESETS,
   type AiProviderRow,
   MAX_ASSIST_PASSAGE,
+  adCopy,
   assessSubmission,
+  businessBlurb,
   checkBaseUrl,
   editorAssist,
   editorReview,
@@ -18,6 +21,7 @@ import {
   testProvider,
   toProviderDto,
 } from '../services/ai.ts';
+import { accountFor } from '../services/campaigns.ts';
 import { audit, rateLimit } from '../services/guards.ts';
 import { aiUsedToday, assistDailyLimit, premiumPlan, reconcilePremiumPayments } from '../services/premium.ts';
 import { adminAreaGuard } from '../services/roles.ts';
@@ -45,10 +49,11 @@ export function createAiRouter(ctx: AppContext): Router {
   router.get('/admin/ai', async (_req, res) => {
     const settings = await getSettings(ctx.db);
     const providers = await ctx.db.query<AiProviderRow>('SELECT * FROM ai_providers ORDER BY is_active DESC, created_at');
-    const totals = await ctx.db.one<{ total: number; ok: number; reviews: number; assists: number; assessments: number; input: number | string; output: number | string; today: number }>(
+    const totals = await ctx.db.one<{ total: number; ok: number; reviews: number; assists: number; ad_assists: number; assessments: number; input: number | string; output: number | string; today: number }>(
       `SELECT count(*)::int AS total, count(*) FILTER (WHERE ok)::int AS ok,
          count(*) FILTER (WHERE feature = 'editor_review')::int AS reviews,
          count(*) FILTER (WHERE feature = 'editor_assist')::int AS assists,
+         count(*) FILTER (WHERE feature = 'ad_assist')::int AS ad_assists,
          count(*) FILTER (WHERE feature = 'editorial_assessment')::int AS assessments,
          COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output,
          count(*) FILTER (WHERE created_at > date_trunc('day', now()))::int AS today
@@ -75,7 +80,7 @@ export function createAiRouter(ctx: AppContext): Router {
       plan: premiumPlan(settings),
       aiDailyLimit: settings.aiDailyLimit,
       usage: {
-        last30: { total: t.total, ok: t.ok, failed: t.total - t.ok, editorReviews: t.reviews, assists: t.assists, assessments: t.assessments, inputTokens: Number(t.input), outputTokens: Number(t.output) },
+        last30: { total: t.total, ok: t.ok, failed: t.total - t.ok, editorReviews: t.reviews, assists: t.assists, adAssists: t.ad_assists, assessments: t.assessments, inputTokens: Number(t.input), outputTokens: Number(t.output) },
         today: t.today,
       },
       recent: recent.map((r) => ({
@@ -257,13 +262,20 @@ export function createAiRouter(ctx: AppContext): Router {
     tags: z.array(z.string().max(60)).max(20).default([]),
   });
 
-  /** Writers only, and Premium only. Someone who has just paid is checked with Paystack before being turned away. */
-  const premiumWriter = async (req: AuthedRequest, what: string) => {
-    const user = req.authUser!;
-    if (!['creator', 'publisher', 'admin'].includes(user.role)) throw new HttpError(403, `${what} is for writers. Start creating first.`);
+  /**
+   * Every AI tool is part of Premium, for writers and advertisers alike. Someone who has just
+   * paid is checked with Paystack before being turned away.
+   */
+  const requirePremium = async (user: NonNullable<AuthedRequest['authUser']>, what: string) => {
     if (!user.premium && !(await reconcilePremiumPayments(ctx, { userId: user.id, limit: 2 })).verified) {
       throw new HttpError(402, `${what} comes with Premium. Upgrade to use it.`, { needsPremium: true });
     }
+  };
+  /** Writers only, and Premium only. */
+  const premiumWriter = async (req: AuthedRequest, what: string) => {
+    const user = req.authUser!;
+    if (!['creator', 'publisher', 'admin'].includes(user.role)) throw new HttpError(403, `${what} is for writers. Start creating first.`);
+    await requirePremium(user, what);
     return user;
   };
   const ownStory = async (articleId: string | null | undefined, userId: string) => {
@@ -318,6 +330,112 @@ export function createAiRouter(ctx: AppContext): Router {
     const out = await editorAssist(ctx, user.id, body.action, body, passage, body.articleId ?? null);
     const result: AiAssistResult = { action: body.action, ...out, remainingToday: Math.max(0, allowance - used - 1) };
     res.json({ assist: result });
+  });
+
+  // ------------------------------------------------------------ AI for advertisers
+  /**
+   * Writing help for businesses: part of Premium, like every AI tool. Every business sees it;
+   * anyone without Premium is asked to upgrade. It is counted on its own, with the same daily
+   * allowance as writers' writing help.
+   */
+  const adAllowance = async (userId: string) => {
+    const allowance = assistDailyLimit((await getSettings(ctx.db)).aiDailyLimit);
+    const used = await aiUsedToday(ctx.db, userId, 'ad_assist');
+    if (used >= allowance) throw new HttpError(429, `You have used today’s ${allowance} AI writing helps. They reset at midnight.`);
+    await rateLimit(ctx.db, `ai-ad:${userId}`, 30, 10 * 60);
+    return Math.max(0, allowance - used - 1);
+  };
+
+  /** Three ad options from the business details and what the advertiser wants to promote. */
+  router.post('/ads/ai/copy', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const body = parse(
+      z.object({
+        accountId: z.string().max(60),
+        objective: z.enum(AD_OBJECTIVES.map((o) => o.id) as [string, ...string[]]),
+        format: z.enum(AD_FORMATS.map((f) => f.id) as [string, ...string[]]),
+        brief: z.string().trim().max(600, 'Keep the brief under 600 characters.').default(''),
+        headline: z.string().trim().max(200).default(''),
+        body: z.string().trim().max(600).default(''),
+        ctaLabel: z.string().trim().max(60).default(''),
+        destinationUrl: z.string().trim().max(500).nullable().default(null),
+        articleId: z.string().max(80).nullable().default(null),
+      }),
+      req.body
+    );
+    // Owners and managers write ads; viewers only see reports.
+    const { account } = await accountFor(ctx.db, body.accountId, user.id, 'manager');
+    if (account.kind !== 'business') throw new HttpError(400, 'AI ad writing is for business accounts.');
+    if (account.verification_status === 'suspended') throw new HttpError(403, 'This business account is suspended, so it cannot prepare ads.');
+    await requirePremium(user, 'AI ad writing');
+    let story: { title: string; subtitle: string; summary: string } | null = null;
+    if (body.format === 'sponsored_story') {
+      if (!body.articleId) throw new HttpError(400, 'Choose the story to sponsor first, so the AI knows what the ad is about.');
+      story = (await ctx.db.one<{ title: string; subtitle: string; summary: string }>("SELECT title, subtitle, summary FROM articles WHERE id = $1 AND status = 'published'", [body.articleId])) ?? null;
+      if (!story) throw new HttpError(404, 'Story not found.');
+    }
+    let destination = '';
+    try {
+      if (body.destinationUrl) {
+        const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(body.destinationUrl) ? body.destinationUrl : `https://${body.destinationUrl}`);
+        destination = `${u.hostname}${u.pathname === '/' ? '' : u.pathname}`;
+      }
+    } catch {
+      // An unfinished link is no reason to refuse the help.
+    }
+    const goal = AD_OBJECTIVES.find((o) => o.id === body.objective)!;
+    const format = AD_FORMATS.find((f) => f.id === body.format)!;
+    const remainingToday = await adAllowance(user.id);
+    const out = await adCopy(ctx, user.id, {
+      businessName: account.business_name,
+      category: account.category === 'Other' ? account.category_other || 'Other' : account.category,
+      about: account.description,
+      website: account.website,
+      objective: `${goal.label} (measured by ${goal.metric.toLowerCase()})`,
+      format: `${format.label}: ${format.hint}`,
+      brief: body.brief,
+      headline: body.headline,
+      body: body.body,
+      ctaLabel: body.ctaLabel,
+      destination,
+      story,
+    });
+    const result: AdCopyResult = { ...out, remainingToday };
+    res.json({ copy: result });
+  });
+
+  /** The "About the business" text, for the sign-up form and the business details. */
+  router.post('/ads/ai/describe', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    if (!user.emailVerified) throw new HttpError(403, 'Please verify your email address first.', { emailUnverified: true });
+    // Asked to upgrade before anything else is checked, as in the story editor.
+    await requirePremium(user, 'AI writing help');
+    const b = parse(
+      z.object({
+        businessName: z.string().trim().max(200).default(''),
+        category: z.string().trim().max(80).default(''),
+        categoryOther: z.string().trim().max(80).default(''),
+        website: z.string().trim().max(300).default(''),
+        city: z.string().trim().max(80).default(''),
+        country: z.string().trim().max(2).default(''),
+        description: z.string().trim().max(1000).default(''),
+      }),
+      req.body
+    );
+    if (b.businessName.length < 2 || !b.category || (b.category === 'Other' && b.categoryOther.length < 3)) {
+      throw new HttpError(400, 'Enter the business name and choose what it does first, so the AI has something to work from.');
+    }
+    const remainingToday = await adAllowance(user.id);
+    const out = await businessBlurb(ctx, user.id, {
+      businessName: b.businessName,
+      category: b.category === 'Other' ? b.categoryOther : b.category,
+      city: b.city,
+      country: b.country ? countryName(b.country.toUpperCase()) : '',
+      website: b.website,
+      description: b.description,
+    });
+    const result: BusinessBlurbResult = { ...out, remainingToday };
+    res.json({ blurb: result });
   });
 
   return router;

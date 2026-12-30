@@ -118,6 +118,23 @@ export const FAKE_AI_REPLIES: Record<string, unknown> = {
     options: ['"Lagos port charges rise ahead of the new tariff"', 'Headline: Importers brace for higher Apapa charges', 'What the new port tariff means for importers', 'A fourth that is dropped'],
     note: 'Check the tariff date.',
   },
+  ad_copy: {
+    options: [
+      { headline: 'Headline: "Clear your cargo at Apapa in 48 hours"', body: 'We handle the customs paperwork so your goods leave the port sooner.', ctaLabel: 'Get a quote.' },
+      {
+        headline: 'Shipping lines, importers and freight forwarders across Lagos rely on our customs team to clear containers quickly and keep demurrage down',
+        body: 'Talk to our Apapa desk.',
+        ctaLabel: 'Request a call back from our team today',
+      },
+      { headline: 'Customs clearing without the wait', body: 'One team from arrival to release.', ctaLabel: '' },
+      { headline: 'A fourth that is dropped', body: 'Dropped.', ctaLabel: 'Dropped' },
+    ],
+    note: 'Add a price or a turnaround you can promise.',
+  },
+  business_blurb: {
+    options: ['"We clear goods through Apapa and Tin Can ports for importers across Lagos."', 'Harbourline clears goods for importers in Lagos.', 'A third that is dropped.'],
+    note: '',
+  },
 };
 
 /** A stand-in for an OpenAI-compatible AI service (Meta Muse and the others). */

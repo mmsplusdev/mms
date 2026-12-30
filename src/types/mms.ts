@@ -1317,7 +1317,7 @@ export interface AiAdminData {
   plan: PremiumPlan;
   aiDailyLimit: number;
   usage: {
-    last30: { total: number; ok: number; failed: number; editorReviews: number; assists: number; assessments: number; inputTokens: number; outputTokens: number };
+    last30: { total: number; ok: number; failed: number; editorReviews: number; assists: number; adAssists: number; assessments: number; inputTokens: number; outputTokens: number };
     today: number;
   };
   recent: Array<{ id: string; feature: string; userName: string | null; providerLabel: string; model: string; ok: boolean; error: string | null; durationMs: number; createdAt: string }>;
@@ -1329,6 +1329,52 @@ export type AiAssistAction = (typeof AI_ASSIST_ACTIONS)[number];
 
 export interface AiAssistResult {
   action: AiAssistAction;
+  options: string[];
+  note: string;
+  remainingToday: number;
+}
+
+/** What an advertiser tells the AI before it drafts an ad. */
+export interface AdCopyRequest {
+  accountId: string;
+  objective: CampaignObjective;
+  format: CampaignFormat;
+  /** What the ad is for, in the advertiser's own words: the offer, the product, the event. */
+  brief: string;
+  /** What the advertiser has written so far, for the AI to build on. */
+  headline: string;
+  body: string;
+  ctaLabel: string;
+  destinationUrl: string | null;
+  /** For a sponsored story: the published story being put in front of readers. */
+  articleId: string | null;
+}
+
+export interface AdCopyOption {
+  headline: string;
+  body: string;
+  ctaLabel: string;
+}
+
+export interface AdCopyResult {
+  options: AdCopyOption[];
+  note: string;
+  remainingToday: number;
+}
+
+/** The business details the AI reads to draft the "About the business" text. */
+export interface BusinessBlurbRequest {
+  businessName: string;
+  category: string;
+  categoryOther: string;
+  website: string;
+  city: string;
+  country: string;
+  /** What the owner has written so far, if anything. */
+  description: string;
+}
+
+export interface BusinessBlurbResult {
   options: string[];
   note: string;
   remainingToday: number;

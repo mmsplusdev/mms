@@ -919,6 +919,15 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
       CREATE INDEX ai_usage_feature_idx ON ai_usage (user_id, feature, created_at DESC);
     `,
   },
+  {
+    id: '010_ad_assist',
+    sql: `
+      -- AI help for advertisers (ad copy and the business description), counted on its own.
+      ALTER TABLE ai_usage DROP CONSTRAINT IF EXISTS ai_usage_feature_check;
+      ALTER TABLE ai_usage ADD CONSTRAINT ai_usage_feature_check
+        CHECK (feature IN ('editor_review', 'editor_assist', 'ad_assist', 'editorial_assessment', 'connection_test'));
+    `,
+  },
 ];
 
 /** Applies any migrations not yet recorded. Safe to run on every deploy. */

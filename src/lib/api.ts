@@ -1,4 +1,8 @@
 import type {
+  AdCopyRequest,
+  AdCopyResult,
+  BusinessBlurbRequest,
+  BusinessBlurbResult,
   AdAccount,
   AdAccountEvent,
   AdBilling,
@@ -445,6 +449,10 @@ export const api = {
   // Promotion and advertising
   ads: {
     accounts: () => get<{ accounts: AdAccount[] }>('/ads/accounts'),
+    /** AI drafts of the ad: three headline, text and button options. */
+    aiCopy: (input: AdCopyRequest) => post<{ copy: AdCopyResult }>('/ads/ai/copy', input),
+    /** AI drafts of the "About the business" text. */
+    aiDescribe: (input: BusinessBlurbRequest) => post<{ blurb: BusinessBlurbResult }>('/ads/ai/describe', input),
     categories: () => get<{ categories: AdBusinessCategory[] }>('/ads/categories'),
     createAccount: (input: BusinessInput) => post<{ account: AdAccount }>('/ads/accounts', input),
     updateAccount: (id: string, input: BusinessInput) => patch<{ account: AdAccount }>(`/ads/accounts/${id}`, input),
