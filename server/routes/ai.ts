@@ -251,8 +251,9 @@ export function createAiRouter(ctx: AppContext): Router {
   // ------------------------------------------------------------ the AI Editor (Premium writers)
   const storyBody = z.object({
     articleId: z.string().max(80).nullable().optional(),
-    title: z.string().trim().max(200).default(''),
-    subtitle: z.string().trim().max(400).default(''),
+    // A headline of any length is fine; the AI reads the first 1,000 characters.
+    title: z.string().trim().default('').transform((t) => t.slice(0, 1000)),
+    subtitle: z.string().trim().default('').transform((t) => t.slice(0, 1000)),
     summary: z.string().trim().max(2000).default(''),
     previewContent: z.string().max(20_000).default(''),
     fullContent: z.string().max(400_000).default(''),

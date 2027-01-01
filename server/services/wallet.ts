@@ -116,7 +116,16 @@ async function writeWallet(
     deltaPromo: number;
     /** Naira value (kobo) added or removed with the purchased credits. */
     valueKobo: number;
-    entryType: 'purchase' | 'promo_grant' | 'article_unlock' | 'refund_restore' | 'admin_adjustment' | 'promo_expiry' | 'platform_error_restore';
+    entryType:
+      | 'purchase'
+      | 'promo_grant'
+      | 'article_unlock'
+      | 'refund_restore'
+      | 'admin_adjustment'
+      | 'promo_expiry'
+      | 'platform_error_restore'
+      | 'transfer_out'
+      | 'transfer_in';
     referenceId: string;
     description: string;
   }
@@ -143,6 +152,85 @@ async function writeWallet(
       ledger.valueKobo,
     ]
   );
+}
+
+export interface CreditTransferResult {
+  id: string;
+  reference: string;
+  credits: number;
+  valueKobo: number;
+  createdAt: string;
+  /** True when this was a repeat of a transfer already made (same key): nothing moved twice. */
+  repeated: boolean;
+}
+
+/**
+ * Sends paid credits from one wallet to another. Only purchased credits can be sent: bonus credits
+ * stay where they were given. The naira value they were bought at goes with them, so the writer
+ * of the story the friend unlocks is paid exactly as if the sender had unlocked it. Both wallets
+ * are locked in a fixed order, so two people sending to each other at once cannot deadlock. The
+ * sender's key makes a retried request safe: the same key never moves credits twice.
+ */
+export async function transferCredits(
+  db: Db,
+  t: { senderId: string; recipientId: string; credits: number; note: string; idempotencyKey: string; senderName: string; recipientName: string }
+): Promise<CreditTransferResult> {
+  if (t.senderId === t.recipientId) throw new HttpError(400, 'You cannot send credits to yourself.');
+  if (!Number.isInteger(t.credits) || t.credits < 1) throw new HttpError(400, 'Send at least 1 credit.');
+  const earlier = async (q: Queryable) => {
+    const row = await q.one<{ id: string; transfer_ref: string; credits: number; value_kobo: number | string; created_at: string }>(
+      'SELECT id, transfer_ref, credits, value_kobo, created_at FROM credit_transfers WHERE sender_id = $1 AND idempotency_key = $2',
+      [t.senderId, t.idempotencyKey]
+    );
+    return row ? { id: row.id, reference: row.transfer_ref, credits: row.credits, valueKobo: Number(row.value_kobo), createdAt: row.created_at, repeated: true } : null;
+  };
+  try {
+    return await db.tx(async (q) => {
+      const before = await earlier(q);
+      if (before) return before;
+      const [first, second] = [t.senderId, t.recipientId].sort();
+      await lockWallet(q, first);
+      await lockWallet(q, second);
+      const from = await lockWallet(q, t.senderId);
+      const to = await lockWallet(q, t.recipientId);
+      if (from.purchased_credits < t.credits) {
+        throw new HttpError(
+          400,
+          from.purchased_credits === 0
+            ? 'You have no paid credits to send. Bonus credits cannot be sent; buy credits first.'
+            : `You can send up to ${from.purchased_credits} paid ${from.purchased_credits === 1 ? 'credit' : 'credits'}. Bonus credits cannot be sent.`
+        );
+      }
+      const valueKobo = valueOfPurchasedCredits(from.purchased_credits, Number(from.purchased_value_kobo), t.credits);
+      const id = makeId('ctr');
+      const reference = makeRef('TRF');
+      const row = await q.one<{ created_at: string }>(
+        `INSERT INTO credit_transfers (id, transfer_ref, sender_id, recipient_id, credits, value_kobo, note, idempotency_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING created_at`,
+        [id, reference, t.senderId, t.recipientId, t.credits, valueKobo, t.note, t.idempotencyKey]
+      );
+      await writeWallet(
+        q,
+        t.senderId,
+        { purchased: from.purchased_credits - t.credits, promo: from.promo_credits, valueKobo: Number(from.purchased_value_kobo) - valueKobo },
+        { deltaPurchased: -t.credits, deltaPromo: 0, valueKobo: -valueKobo, entryType: 'transfer_out', referenceId: id, description: `Sent to ${t.recipientName}` }
+      );
+      await writeWallet(
+        q,
+        t.recipientId,
+        { purchased: to.purchased_credits + t.credits, promo: to.promo_credits, valueKobo: Number(to.purchased_value_kobo) + valueKobo },
+        { deltaPurchased: t.credits, deltaPromo: 0, valueKobo, entryType: 'transfer_in', referenceId: id, description: `From ${t.senderName}` }
+      );
+      return { id, reference, credits: t.credits, valueKobo, createdAt: row!.created_at, repeated: false };
+    });
+  } catch (err) {
+    // Two copies of the same request at once: the second finds the first's transfer.
+    if (isUniqueViolation(err)) {
+      const before = await earlier(db);
+      if (before) return before;
+    }
+    throw err;
+  }
 }
 
 /** Adds promotional (non-monetary) credits, e.g. referral or admin bonuses. */

@@ -39,7 +39,7 @@ export function ImageUploadButton({
       const blob = await upload(`${folder}/${user.id}/${safeName}`, file, {
         access: 'public',
         handleUploadUrl: '/api/uploads/image',
-        clientPayload: kind,
+        clientPayload: JSON.stringify({ kind: kind === 'avatar' ? 'avatar' : 'article-image' }),
         contentType: file.type,
       });
       onUploaded(blob.url, file.name.replace(/\.[^.]+$/, ''));

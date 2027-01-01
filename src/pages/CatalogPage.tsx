@@ -576,7 +576,11 @@ function HowItWorks() {
               need.
             </p>
             <div className="mt-7">
-              {user ? (
+              {user && isPublisherRole(user.role) ? (
+                <Link to="/studio" className={buttonClass('secondary')}>
+                  Open your studio
+                </Link>
+              ) : user ? (
                 <Button variant="gold" onClick={openBuyCredits}>
                   Top up credits
                 </Button>

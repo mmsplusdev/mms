@@ -3,7 +3,7 @@ import { type Request, Router } from 'express';
 import type { AppContext } from '../context.ts';
 import { HttpError } from '../http.ts';
 import { pruneRateLimits } from '../services/guards.ts';
-import { expireStalePayments, sendReceipt, settlePayment } from '../services/payments.ts';
+import { expireStalePayments, reconcileCreditPayments } from '../services/payments.ts';
 import { emailStaff } from '../services/mailer.ts';
 import { runThursdayPayouts } from '../services/payouts.ts';
 import { alertLowBalances, syncCampaigns } from '../services/campaigns.ts';
@@ -21,23 +21,9 @@ import { expirePromoCredits, remindExpiringPromoCredits } from '../services/wall
  */
 export async function recheckOpenPayments(ctx: AppContext) {
   const premium = await reconcilePremiumPayments(ctx, { limit: 50 });
-  let credits = 0;
+  const credits = (await reconcileCreditPayments(ctx, { limit: 50 })).verified;
   let ads = 0;
   if (ctx.paystack.configured) {
-    const reads = await ctx.db.query<{ ref: string }>(
-      `SELECT transaction_ref AS ref FROM payment_transactions
-       WHERE status = 'pending' AND created_at < now() - interval '2 minutes' AND created_at > now() - interval '24 hours'
-       ORDER BY created_at LIMIT 50`
-    );
-    for (const { ref } of reads) {
-      try {
-        const result = await settlePayment(ctx, ref);
-        await sendReceipt(ctx, result);
-        if (result.newlyCredited) credits++;
-      } catch (err) {
-        console.error('[cron] could not check credit payment', ref, err instanceof Error ? err.message : err);
-      }
-    }
     const adPayments = await ctx.db.query<{ ref: string }>(
       `SELECT payment_ref AS ref FROM campaign_payments
        WHERE status = 'pending' AND created_at < now() - interval '2 minutes' AND created_at > now() - interval '24 hours'

@@ -11,6 +11,7 @@ import { Button, buttonClass, EmptyState, Page, Spinner } from './components/ui.
 import { api } from './lib/api.ts';
 import { getCategoryTheme } from './lib/categoryTheme.ts';
 import { isPublisherRole, SessionProvider, useSession } from './lib/session.tsx';
+import { ToastProvider } from './components/Toast.tsx';
 import { OFFICIAL_DOMAIN } from './lib/walletEngine.ts';
 import { AboutPage } from './pages/AboutPage.tsx';
 import { AccountPage, ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from './pages/AccountPages.tsx';
@@ -45,6 +46,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <SessionProvider>
+        <ToastProvider>
         <Routes>
           <Route element={<Layout />}>
             <Route index element={<CatalogPage />} />
@@ -97,6 +99,7 @@ export default function App() {
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>
+        </ToastProvider>
       </SessionProvider>
     </BrowserRouter>
   );

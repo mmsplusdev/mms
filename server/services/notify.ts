@@ -28,7 +28,8 @@ export type NotificationKind =
   | 'promo_expiring'
   | 'premium'
   | 'ai_assessment'
-  | 'ad_refund';
+  | 'ad_refund'
+  | 'credits_received';
 
 export const DEFAULT_PREFS: NotificationPrefs = {
   lowBalance: true,
@@ -107,6 +108,8 @@ function inAppFor(m: EmailTemplate): { kind: NotificationKind; title: string; bo
         body: m.kind === 'expiring' ? 'Renew to keep your verified badge and the AI Editor.' : 'Your verified badge and the AI Editor are off. Renew any time.',
         link: '/premium',
       };
+    case 'credits_received':
+      return { kind: 'credits_received', title: `${m.fromName} sent you ${m.credits} credits`, body: m.note ? `“${m.note}”` : 'They are in your wallet now.', link: '/wallet' };
     case 'refund_resolved':
       return {
         kind: 'refund_resolved',

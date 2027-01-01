@@ -3,7 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { Bell, Bookmark, Coins, Gift, History, Info, LifeBuoy, LogOut, Megaphone, Menu, Moon, Newspaper, PenTool, Plus, Search, Shield, Sun, UserCog, UserRound, Wallet, X } from 'lucide-react';
 import { BrandLockup } from './brand/Logo.tsx';
 import { SearchDialog } from './SearchDialog.tsx';
-import { Avatar, Button } from './ui.tsx';
+import { Avatar, Button, buttonClass } from './ui.tsx';
 import { api } from '../lib/api.ts';
 import { naira } from '../lib/format.ts';
 import { getAccountRoleDisplay } from '../lib/walletEngine.ts';
@@ -11,6 +11,8 @@ import { isPublisherRole, useSession } from '../lib/session.tsx';
 
 export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onToggleTheme: () => void }) {
   const { user, wallet, settings, loading, openAuth, openBuyCredits, signOut, startCreating } = useSession();
+  /** Writers, publishers and admins are never asked to buy reading credits. */
+  const writer = isPublisherRole(user?.role);
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -134,7 +136,7 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
 
             {user && <NotificationBell />}
 
-            {user && wallet && (
+            {user && wallet && !writer && (
               <Link
                 to="/wallet"
                 className={`hidden sm:inline-flex items-center gap-2 h-9 pl-2.5 pr-3 rounded-md border transition-colors ${
@@ -150,6 +152,12 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
 
             {loading ? (
               <span aria-hidden="true" className="w-24 h-9 rounded-md bg-surface-2 animate-pulse" />
+            ) : user && writer ? (
+              // Writers and publishers earn here; only readers are asked to buy credits.
+              <Link to="/studio/articles/new" className={`${buttonClass('gold', 'sm')} h-9!`} aria-label="Write a story">
+                <PenTool className="w-4 h-4" strokeWidth={2.25} />
+                <span className="hidden sm:inline">Write</span>
+              </Link>
             ) : user ? (
               <Button variant="gold" size="sm" className="h-9!" onClick={openBuyCredits} aria-label={wallet ? `Top up. Balance ${wallet.totalCredits} credits` : 'Top up'}>
                 <Plus className="w-4 h-4" strokeWidth={2.5} />
@@ -191,7 +199,7 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                         <div className="mt-1 eyebrow !text-[9.5px] text-brass-ink">{role.accountLabel}</div>
                       </div>
                     </div>
-                    {wallet && (
+                    {wallet && !writer && (
                       <div className="px-4 py-3 border-b border-line bg-surface-2/50 flex items-center justify-between">
                         <div>
                           <div className="text-xs text-ink-3">Reading balance</div>
@@ -213,7 +221,7 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                       ))}
                       <MenuItem icon={UserRound} label="My profile" onClick={() => { setMenuOpen(false); navigate('/account/profile'); }} />
                       <MenuItem icon={UserCog} label="Account settings" onClick={() => { setMenuOpen(false); navigate('/account'); }} />
-                      <MenuItem icon={Coins} label="Buy reading credits" onClick={() => { setMenuOpen(false); openBuyCredits(); }} />
+                      {!writer && <MenuItem icon={Coins} label="Buy reading credits" onClick={() => { setMenuOpen(false); openBuyCredits(); }} />}
                       <MenuItem icon={theme === 'dark' ? Sun : Moon} label={theme === 'dark' ? 'Light mode' : 'Dark mode'} onClick={() => { onToggleTheme(); setMenuOpen(false); }} />
                     </div>
                     <div className="p-1.5 border-t border-line">
@@ -246,7 +254,7 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                     <div className="text-sm font-semibold text-ink truncate">{user.name}</div>
                     <div className="text-xs text-ink-3 truncate">{role.accountLabel}</div>
                   </div>
-                  {wallet && (
+                  {wallet && !writer && (
                     <Link to="/wallet" className="text-right">
                       <div className="font-mono text-sm font-semibold text-ink tabular-nums">{wallet.totalCredits} cr</div>
                       <div className="text-[11px] text-ink-3">{naira(wallet.totalCredits * creditValue)}</div>

@@ -928,6 +928,40 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
         CHECK (feature IN ('editor_review', 'editor_assist', 'ad_assist', 'editorial_assessment', 'connection_test'));
     `,
   },
+  {
+    id: '011_credit_payment_rechecks',
+    sql: `
+      -- Credit purchases nobody confirmed (closed checkout, bank transfer, missed webhook) are asked
+      -- about again; this records when, so Paystack is not asked more than every two minutes.
+      ALTER TABLE payment_transactions ADD COLUMN checked_at TIMESTAMPTZ;
+    `,
+  },
+  {
+    id: '012_credit_transfers',
+    sql: `
+      -- A reader can send paid credits to a friend. Each transfer moves the credits and the naira
+      -- value they were bought at, with a ledger entry on both sides.
+      CREATE TABLE credit_transfers (
+        id TEXT PRIMARY KEY,
+        transfer_ref TEXT NOT NULL UNIQUE,
+        sender_id TEXT NOT NULL REFERENCES users(id),
+        recipient_id TEXT NOT NULL REFERENCES users(id),
+        credits INTEGER NOT NULL CHECK (credits > 0),
+        value_kobo BIGINT NOT NULL DEFAULT 0 CHECK (value_kobo >= 0),
+        note TEXT NOT NULL DEFAULT '',
+        idempotency_key TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE (sender_id, idempotency_key),
+        CHECK (sender_id <> recipient_id)
+      );
+      CREATE INDEX credit_transfers_sender_idx ON credit_transfers (sender_id, created_at DESC);
+      CREATE INDEX credit_transfers_recipient_idx ON credit_transfers (recipient_id, created_at DESC);
+      ALTER TABLE credit_ledger DROP CONSTRAINT credit_ledger_entry_type_check;
+      ALTER TABLE credit_ledger ADD CONSTRAINT credit_ledger_entry_type_check CHECK (entry_type IN (
+        'purchase', 'promo_grant', 'article_unlock', 'refund_restore', 'admin_adjustment', 'promo_expiry', 'platform_error_restore',
+        'transfer_out', 'transfer_in'));
+    `,
+  },
 ];
 
 /** Applies any migrations not yet recorded. Safe to run on every deploy. */

@@ -31,6 +31,7 @@ import { formatDuration } from '../components/MediaUpload.tsx';
 import { api } from '../lib/api.ts';
 import { ARTICLE_STATUS_LABEL, dateTime, greeting, naira, plural, WITHDRAWAL_STATUS_LABEL } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
+import { useToast } from '../components/Toast.tsx';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import { IN_EDITORIAL_REVIEW, type AppealRecord, type Bank, type CreatorArticleRow, type CreatorDashboardData } from '../types/mms.ts';
 
@@ -52,7 +53,9 @@ export function StudioPage() {
   const [data, setData] = useState<CreatorDashboardData | null>(null);
   const [welcome] = useState(() => new URLSearchParams(location.search).get('welcome') === '1');
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>((location.state as { notice?: string } | null)?.notice ?? null);
+  // Results of actions pop up over the page, wherever the writer has scrolled to.
+  const toast = useToast();
+  const setNotice = (message: string) => toast(message);
   const [params, setParams] = useSearchParams();
   // The dashboard menu picks the view: /studio is the overview, /studio?tab=stories the full list, and so on.
   const view: View = VIEWS.includes(params.get('tab') as View) ? (params.get('tab') as View) : 'overview';
@@ -68,13 +71,12 @@ export function StudioPage() {
   }, [load]);
 
   const act = async (fn: () => Promise<unknown>, done: string) => {
-    setError(null);
     try {
       await fn();
-      setNotice(done);
+      toast(done);
       await load();
     } catch (err) {
-      setError(errorMessage(err));
+      toast(errorMessage(err), 'error');
     }
   };
 
@@ -107,10 +109,10 @@ export function StudioPage() {
                 <div className="mt-1">
                   {a.status === 'published' ? (
                     <Link to={`/articles/${a.slug}`} className="font-serif text-[17px] leading-snug text-ink hover:underline decoration-brass underline-offset-4">
-                      {a.title}
+                      {a.title || 'Untitled draft'}
                     </Link>
                   ) : (
-                    <span className="font-serif text-[17px] leading-snug text-ink">{a.title}</span>
+                    <span className="font-serif text-[17px] leading-snug text-ink">{a.title || 'Untitled draft'}</span>
                   )}
                 </div>
                 <div className="mt-0.5 text-xs text-ink-3">
@@ -153,7 +155,7 @@ export function StudioPage() {
                     <Link
                       to={`/ads/new?kind=promotion&article=${a.id}`}
                       title="Promote"
-                      aria-label={`Promote ${a.title}`}
+                      aria-label={`Promote ${a.title || 'Untitled draft'}`}
                       className="inline-flex items-center justify-center w-9 h-9 rounded-md text-ink-2 hover:text-brass-ink hover:bg-surface-2"
                     >
                       <Megaphone className="w-4 h-4" />
@@ -163,19 +165,19 @@ export function StudioPage() {
                     <Link
                       to={`/studio/articles/${a.id}/edit`}
                       title="Edit"
-                      aria-label={`Edit ${a.title}`}
+                      aria-label={`Edit ${a.title || 'Untitled draft'}`}
                       className="inline-flex items-center justify-center w-9 h-9 rounded-md text-ink-2 hover:text-ink hover:bg-surface-2"
                     >
                       <Pencil className="w-4 h-4" />
                     </Link>
                   )}
                   {a.status === 'archived' ? (
-                    <IconButton label={`Restore ${a.title}`} onClick={() => act(() => api.restoreArticle(a.id), 'Story restored.')}>
+                    <IconButton label={`Restore ${a.title || 'Untitled draft'}`} onClick={() => act(() => api.restoreArticle(a.id), 'Story restored.')}>
                       <ArchiveRestore className="w-4 h-4" />
                     </IconButton>
                   ) : (
                     <IconButton
-                      label={`Archive ${a.title}`}
+                      label={`Archive ${a.title || 'Untitled draft'}`}
                       onClick={() => window.confirm('Archive this story? It leaves the catalog, but readers who paid keep access.') && act(() => api.archiveArticle(a.id), 'Story archived.')}
                     >
                       <Archive className="w-4 h-4" />
@@ -183,7 +185,7 @@ export function StudioPage() {
                   )}
                   {a.readsCount === 0 && (
                     <IconButton
-                      label={`Delete ${a.title}`}
+                      label={`Delete ${a.title || 'Untitled draft'}`}
                       className="text-negative hover:text-negative hover:bg-negative-soft"
                       onClick={() => window.confirm('Delete this story for good?') && act(() => api.deleteArticle(a.id), 'Story deleted.')}
                     >
@@ -245,11 +247,6 @@ export function StudioPage() {
       {welcome && view === 'overview' && (
         <Alert tone="success" className="mb-6">
           Your creator account is ready. Follow the steps below to publish your first story.
-        </Alert>
-      )}
-      {notice && (
-        <Alert tone="success" className="mb-6">
-          {notice}
         </Alert>
       )}
       {error && (
@@ -416,7 +413,7 @@ function Audience({ data }: { data: CreatorDashboardData }) {
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id}>
-                  <td className="min-w-[220px] max-w-sm text-ink">{a.title}</td>
+                  <td className="min-w-[220px] max-w-sm text-ink">{a.title || 'Untitled draft'}</td>
                   <td className="text-right font-mono tabular-nums">{a.views}</td>
                   <td className="text-right font-mono tabular-nums">{a.qualifiedReads}</td>
                   <td className="text-right font-mono tabular-nums">{a.accessType === 'free' ? '—' : a.readsCount}</td>

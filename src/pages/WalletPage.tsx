@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { ArrowUpRight, BookOpen, Gift, RotateCcw, Settings2, ShoppingBag } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, BookOpen, Clock, Gift, RotateCcw, Send, Settings2, ShoppingBag } from 'lucide-react';
 import { CoverArt } from '../components/art/CoverArt.tsx';
 import { SpotTopUp, SpotUnlock } from '../components/art/Spots.tsx';
 import { BrandMark } from '../components/brand/Logo.tsx';
 import { CategoryLabel } from '../components/ArticleCard.tsx';
+import { SendCreditsCard } from '../components/SendCreditsCard.tsx';
 import { Alert, Badge, Button, buttonClass, Card, EmptyState, errorMessage, Page, PageHeader, Skeleton, statusTone, Table, Tabs } from '../components/ui.tsx';
 import { api, type ReaderDashboardData } from '../lib/api.ts';
 import { date, dateTime, naira, plural } from '../lib/format.ts';
@@ -97,6 +98,19 @@ export function WalletPage() {
           </div>
         </div>
       </div>
+
+      {w && (
+        <div className="mb-12">
+          <SendCreditsCard
+            wallet={w}
+            onSent={(next) => {
+              setWallet(next);
+              // Refresh the history so the transfer shows straight away.
+              api.readerDashboard().then(setData).catch(() => undefined);
+            }}
+          />
+        </div>
+      )}
 
       {!data ? (
         !error && (
@@ -347,6 +361,10 @@ const LEDGER_ICONS: Record<CreditLedgerEntry['entryType'], { Icon: typeof BookOp
   article_unlock: { Icon: BookOpen, cls: 'bg-surface-2 text-ink-2' },
   refund_restore: { Icon: RotateCcw, cls: 'bg-info-soft text-info' },
   admin_adjustment: { Icon: Settings2, cls: 'bg-caution-soft text-caution' },
+  promo_expiry: { Icon: Clock, cls: 'bg-surface-2 text-ink-3' },
+  platform_error_restore: { Icon: RotateCcw, cls: 'bg-info-soft text-info' },
+  transfer_out: { Icon: Send, cls: 'bg-surface-2 text-ink-2' },
+  transfer_in: { Icon: ArrowDownLeft, cls: 'bg-positive-soft text-positive' },
 };
 
 function LedgerIcon({ type }: { type: CreditLedgerEntry['entryType'] }) {

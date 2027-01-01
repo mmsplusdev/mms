@@ -23,12 +23,18 @@ const publishers = requireRole('creator', 'publisher', 'admin');
 const mediaUrl = z.union([z.url().max(500), z.string().regex(/^\/media\/[a-z0-9/_.-]+$/i, 'Use a full https:// link.')]);
 
 const articleBody = z.object({
-  title: z.string().trim().min(5, 'Headline must be at least 5 characters.').max(200),
-  subtitle: z.string().trim().min(5, 'Add a short subtitle (at least 5 characters).').max(400),
+  // Headlines and subtitles have no length rules: a writer may use as many or as few words as the
+  // story needs. A draft saves with anything in it; what a submission must have is checked on submit.
+  title: z.string().trim().default(''),
+  subtitle: z.string().trim().default(''),
   category: z.enum(ARTICLE_CATEGORIES as [string, ...string[]], { message: 'Choose a valid category.' }),
-  readTimeMinutes: z.coerce.number().int().min(1).max(120).default(6),
-  previewContent: z.string().trim().min(20, 'The free preview must be at least 20 characters.').max(5_000),
-  fullContent: z.string().trim().min(40, 'The full story must be at least 40 characters.').max(200_000),
+  // An emptied box never stops a save: anything unusable becomes a sensible read time.
+  readTimeMinutes: z.coerce
+    .number()
+    .catch(6)
+    .transform((n) => Math.min(120, Math.max(1, Math.round(n) || 6))),
+  previewContent: z.string().trim().max(5_000, 'Keep the free preview under 5,000 characters, about 800 words.').default(''),
+  fullContent: z.string().trim().max(200_000, 'The story is too long to save in one piece. Split it into chapters.').default(''),
   coverImageUrl: z.union([mediaUrl, z.literal(''), z.null()]).optional(),
   contentType: z.enum(['article', 'photo', 'video', 'report']).default('article'),
   accessType: z.enum(['free', 'premium']).default('premium'),
@@ -42,7 +48,7 @@ const articleBody = z.object({
       z.object({
         url: mediaUrl,
         caption: z.string().trim().max(300).default(''),
-        alt: z.string().trim().min(3, 'Every image needs alt text describing it for readers who cannot see it.').max(300),
+        alt: z.string().trim().max(300).default(''),
       })
     )
     .max(30, 'A photo story can have at most 30 images.')
@@ -90,6 +96,10 @@ export function createCreatorRouter(ctx: AppContext): Router {
       if (body.attachmentAssetId && kindOf.get(body.attachmentAssetId) !== 'document') throw new HttpError(400, 'The report file must be a document.');
     }
     if (body.action !== 'submit') return;
+    if (!body.title) throw new HttpError(400, 'Add a headline before you submit.');
+    if (!body.previewContent) throw new HttpError(400, 'Write the free preview before you submit: the part every reader can see.');
+    if (!body.fullContent) throw new HttpError(400, 'Add the full story before you submit.');
+    if (body.gallery.some((g) => !g.alt)) throw new HttpError(400, 'Every photo needs alt text describing it for readers who cannot see it.');
     if (body.contentType === 'photo' && body.gallery.length === 0) throw new HttpError(400, 'Add at least one photo to a photo story.');
     if (body.contentType === 'video' && !body.video) throw new HttpError(400, 'Add the video: upload a file or paste a YouTube or Vimeo link.');
     if (body.contentType === 'report' && !body.attachmentAssetId) throw new HttpError(400, 'Attach the report document (PDF) before submitting.');

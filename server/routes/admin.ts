@@ -23,7 +23,7 @@ import { publishMedia } from './media.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, clientIp, hashIp, naira, pagination, parse } from '../http.ts';
 import { audit } from '../services/guards.ts';
-import { toPaymentDto } from '../services/payments.ts';
+import { sendReceipt, settlePayment, toPaymentDto } from '../services/payments.ts';
 import { markPaidManually, payWithPaystack, rejectWithdrawal, toWithdrawalDto, WITHDRAWAL_SELECT } from '../services/payouts.ts';
 import { announceStory, emailUser, lagosDate, loadStoryCard } from '../services/mailer.ts';
 import { getSettings, setSetting, SOCIAL_KEYS, toAdminSettings } from '../services/settings.ts';
@@ -449,6 +449,18 @@ export function createAdminRouter(ctx: AppContext): Router {
     });
     await log(req, 'unlock.refund', 'article_unlock', body.readingTxId, { reason: body.reason, credits: result.credits });
     res.json({ ok: true, restoredCredits: result.credits });
+  });
+
+  /**
+   * Asks Paystack about one credit purchase now and credits the buyer if Paystack says it was paid.
+   * Safe to press more than once: a payment is only ever credited once.
+   */
+  router.post('/admin/payments/:ref/check', async (req: AuthedRequest, res) => {
+    const ref = String(req.params.ref).slice(0, 80);
+    const result = await settlePayment(ctx, ref);
+    await sendReceipt(ctx, result);
+    await log(req, 'payment.check', 'payment', ref, { status: result.status, credited: result.newlyCredited });
+    res.json({ status: result.status, credited: result.newlyCredited, message: result.message });
   });
 
   /** Finds any account by name, email or referral code, beyond the 300 the overview lists. */

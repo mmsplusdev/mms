@@ -48,6 +48,7 @@ export type EmailTemplate =
   | { template: 'wallet_alert'; name: string; kind: 'low' | 'empty'; balance: number }
   | { template: 'bonus_expiring'; name: string; credits: number; expiresOn: string }
   | { template: 'bonus_credits'; name: string; credits: number; reason: string; expiresOn?: string | null }
+  | { template: 'credits_received'; name: string; fromName: string; credits: number; note?: string | null; reference: string; balance: number }
   | { template: 'referral_reward'; name: string; friendName: string; credits: number }
   | { template: 'refund_requested'; name: string; title: string; credits: number }
   | { template: 'refund_resolved'; name: string; title: string; approved: boolean; credits: number; note: string | null }
@@ -460,6 +461,21 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
         blocks: [
           { type: 'details', rows: [['Reason', m.reason], ['Bonus credits', `+${plural(m.credits, 'credit')}`], ...(m.expiresOn ? ([['Use by', m.expiresOn]] as Array<[string, string]>) : [])] },
           { type: 'button', label: 'Spend them on a story', href: '/' },
+        ],
+      });
+
+    case 'credits_received':
+      return spec('transactional', {
+        subject: `${m.fromName} sent you ${plural(m.credits, 'credit')}`,
+        preheader: `They are in your MMS PLUS wallet, ready to unlock stories.`,
+        icon: 'gift',
+        eyebrow: 'Credits received',
+        title: `${plural(m.credits, 'credit')} from ${m.fromName}`,
+        intro: `Hi ${first(m.name)}, **${m.fromName}** sent you **${plural(m.credits, 'reading credit')}**. They are in your wallet now and never expire.`,
+        blocks: [
+          ...(m.note ? ([{ type: 'quote', text: m.note, by: m.fromName }] as Block[]) : []),
+          { type: 'details', rows: [['Credits', `+${plural(m.credits, 'credit')}`], ['New wallet balance', plural(m.balance, 'credit')], ['Reference', m.reference]] },
+          { type: 'buttons', items: [{ label: 'Find something to read', href: '/' }, { label: 'View wallet', href: '/wallet', secondary: true }] },
         ],
       });
 

@@ -15,6 +15,7 @@ import { COVERAGE_AREAS, coverageLabel } from '../lib/coverage.ts';
 import { api, type ArticleInput } from '../lib/api.ts';
 import { ARTICLE_STATUS_LABEL, date, naira } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
+import { useToast } from '../components/Toast.tsx';
 import { countWords } from '../lib/text.ts';
 import { estimateReadTimeMinutes } from '../lib/walletEngine.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
@@ -71,8 +72,9 @@ export function ArticleEditorPage() {
   const [existing, setExisting] = useState<EditableArticle | null>(null);
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState<'draft' | 'submit' | null>(null);
+  /** Only for a story that could not be loaded; everything else pops up over the page. */
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useToast();
   const [assets, setAssets] = useState<{ attachment: MediaAssetDto | null; video: MediaAssetDto | null; captions: MediaAssetDto | null }>({
     attachment: null,
     video: null,
@@ -117,21 +119,21 @@ export function ArticleEditorPage() {
 
   const save = async (action: 'draft' | 'submit') => {
     setSaving(action);
-    setError(null);
-    setNotice(null);
     try {
       const input = { ...form, rightsDeclared: form.rightsDeclared || form.declarations.includes('ownership'), action };
       const r = isNew ? await api.createArticle(input) : await api.updateArticle(id!, input);
       if (isNew) {
-        if (r.status === 'draft') navigate(`/studio/articles/${r.articleId}/edit`, { replace: true });
-        else
-          navigate('/studio?tab=stories', {
-            state: { notice: r.status === 'published' ? 'Your story is live.' : 'Submitted for editorial review. We have emailed you a receipt, and the editors have been told.' },
-          });
+        if (r.status === 'draft') {
+          toast('Draft saved. Only you can see it until you submit it.');
+          navigate(`/studio/articles/${r.articleId}/edit`, { replace: true });
+        } else {
+          toast(r.status === 'published' ? 'Your story is live.' : 'Submitted for editorial review. We have emailed you a receipt, and the editors have been told.');
+          navigate('/studio?tab=stories');
+        }
         return;
       }
       setExisting((e) => (e ? { ...e, status: r.status, reviewNote: r.status === 'pending_review' ? null : e.reviewNote } : e));
-      setNotice(
+      toast(
         r.status === 'published'
           ? 'Saved. Your story is live.'
           : r.status === 'pending_review'
@@ -139,7 +141,7 @@ export function ArticleEditorPage() {
             : 'Draft saved.'
       );
     } catch (err) {
-      setError(errorMessage(err));
+      toast(errorMessage(err), 'error');
     } finally {
       setSaving(null);
     }
@@ -246,7 +248,6 @@ export function ArticleEditorPage() {
             </Alert>
           )}
           {error && <Alert tone="error">{error}</Alert>}
-          {notice && <Alert tone="success">{notice}</Alert>}
         </div>
 
         <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-8 items-start">
@@ -353,9 +354,9 @@ export function ArticleEditorPage() {
                     fullContent: doc.body,
                     readTimeMinutes: estimateReadTimeMinutes(`${doc.preview}\n${doc.body}`),
                   }));
-                  setNotice(`Imported ${doc.fileName}: ${doc.words.toLocaleString('en-NG')} words. Check the free preview and the full story below.${doc.droppedImages ? ' Pictures in the file were not imported; add them as the cover or in a photo story.' : ''}`);
+                  toast(`Imported ${doc.fileName}: ${doc.words.toLocaleString('en-NG')} words. Check the free preview and the full story below.${doc.droppedImages ? ' Pictures in the file were not imported; add them as the cover or in a photo story.' : ''}`);
                 }}
-                onError={setError}
+                onError={(message) => toast(message, 'error')}
               />
             </FormSection>
 
@@ -369,10 +370,14 @@ export function ArticleEditorPage() {
               id="story-headline"
               value={form.title}
               onChange={(v) => set('title', v.replace(/\n/g, ' '))}
-              maxLength={200}
               placeholder="Headline"
               className="mt-3 font-serif text-[32px] sm:text-[40px] leading-[1.1] font-medium text-ink"
             />
+            {form.title.trim() && (
+              <p className="mt-1 text-xs font-mono text-ink-3" aria-live="polite">
+                {countWords(form.title)} {countWords(form.title) === 1 ? 'word' : 'words'}
+              </p>
+            )}
             <AiSuggest assist={assist} action="headline" onUse={(h) => set('title', h)} className="mt-1" />
             <label className="sr-only" htmlFor="story-subtitle">
               Subtitle
@@ -381,14 +386,13 @@ export function ArticleEditorPage() {
               id="story-subtitle"
               value={form.subtitle}
               onChange={(v) => set('subtitle', v.replace(/\n/g, ' '))}
-              maxLength={400}
               placeholder="A subtitle: one or two sentences that make readers want more."
               className="mt-3 font-serif text-[19px] sm:text-[21px] leading-snug text-ink-2"
             />
             <AiSuggest assist={assist} action="subtitle" onUse={(t) => set('subtitle', t)} className="mt-1" />
 
             <div className="mt-8 pt-7 border-t border-line">
-              <Field label="Free preview" hint="Everyone can read this part, so make it count. At least 20 characters.">
+              <Field label="Free preview" hint="Everyone can read this part, so make it count.">
                 {(fid) => (
                   <MarkdownEditor
                     id={fid}
@@ -498,7 +502,7 @@ export function ArticleEditorPage() {
                   { label: 'Summary of 100–200 words', done: summaryWords >= 100 && summaryWords <= 200 },
                   { label: 'Story format chosen', done: Boolean(form.storyFormat) },
                   ...(needsChapter ? [{ label: 'Chapter number', done: Boolean(form.chapterNumber) }] : []),
-                  { label: 'Story title and text', done: form.title.trim().length >= 5 && form.fullContent.trim().length >= 40 },
+                  { label: 'Story title and text', done: Boolean(form.title.trim() && form.previewContent.trim() && form.fullContent.trim()) },
                   { label: 'All five declarations ticked', done: SUBMISSION_DECLARATIONS.every((d) => form.declarations.includes(d.id)) },
                 ]}
               />

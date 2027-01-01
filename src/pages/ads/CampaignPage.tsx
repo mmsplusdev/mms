@@ -58,7 +58,7 @@ export function CampaignPage() {
       if (err instanceof ApiError && err.status === 402 && data) {
         const r = await api.ads.checkout(data.campaign.id);
         if ((await goToCheckout(r, settings?.paystackPublicKey)) === 'cancelled') {
-          setNotice('Checkout closed. Nothing was charged.');
+          setNotice('Checkout closed. If you paid, for example by bank transfer, don’t pay again: the campaign updates by itself as soon as Paystack confirms the payment.');
           load();
         }
         return;

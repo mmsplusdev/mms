@@ -59,6 +59,14 @@ export function createEmailService(
     }
   }
 
+  /** Headlines have no length limit, so a subject that quotes one is shortened at a word for the inbox. */
+  function clipSubject(subject: string): string {
+    const flat = subject.replace(/\s+/g, ' ').trim();
+    if (flat.length <= 150) return flat;
+    const cut = flat.slice(0, 149);
+    return `${cut.slice(0, cut.lastIndexOf(' ') > 100 ? cut.lastIndexOf(' ') : 149).replace(/[\s,;:.-]+$/, '')}…`;
+  }
+
   /** Renders one message for one recipient, or returns null when their preferences say no. */
   async function prepare(to: string, message: EmailTemplate, sendOpts: SendOptions = {}): Promise<Prepared | null> {
     const spec = buildEmail(message);
@@ -81,7 +89,7 @@ export function createEmailService(
       unsubscribeUrl: token ? `${appUrl}/email/preferences?t=${encodeURIComponent(token)}&unsubscribe=1` : null,
     };
     const rendered = renderEmail(spec, env);
-    const subject = sendOpts.test ? `[Test] ${rendered.subject}` : rendered.subject;
+    const subject = clipSubject(sendOpts.test ? `[Test] ${rendered.subject}` : rendered.subject);
     const headers: Record<string, string> = {};
     if (token && isOptional(spec.category)) {
       // RFC 8058 one-click unsubscribe: Gmail and Apple Mail show their own Unsubscribe button.

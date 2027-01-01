@@ -197,7 +197,16 @@ export function UsersTab({ data, onChange }: { data: AdminOverviewData; onChange
 
 export function PaymentsTab({ data, onChange }: { data: AdminOverviewData; onChange: () => unknown }) {
   const [view, setView] = useState<'payments' | 'unlocks' | 'ledger'>('payments');
-  const { run, feedback } = useAdminAction(onChange);
+  const { run, busyId, feedback, setNotice } = useAdminAction(onChange);
+  /** A payment nobody confirmed: ask Paystack now. The buyer is credited if it was paid. */
+  const checkPayment = async (ref: string) => {
+    let said: string | null = null;
+    await run(ref, async () => {
+      const r = await api.admin.checkPayment(ref);
+      said = r.credited ? `Paystack confirmed ${ref}. ${r.message}` : `Paystack's answer for ${ref}: ${r.status}. ${r.message}`;
+    }, '');
+    if (said) setNotice(said);
+  };
   const [note, setNote] = useState<NoteRequest | null>(null);
   return (
     <div>
@@ -214,7 +223,7 @@ export function PaymentsTab({ data, onChange }: { data: AdminOverviewData; onCha
       {view === 'payments' && (
         <Table>
           <thead>
-            <tr><th>Reference</th><th>Reader</th><th>Package</th><th>Amount</th><th>Status</th><th>Created</th></tr>
+            <tr><th>Reference</th><th>Reader</th><th>Package</th><th>Amount</th><th>Status</th><th>Created</th><th /></tr>
           </thead>
           <tbody>
             {data.payments.map((p) => (
@@ -225,6 +234,13 @@ export function PaymentsTab({ data, onChange }: { data: AdminOverviewData; onCha
                 <td className="font-mono">{naira(p.amountNaira)}</td>
                 <td><Badge tone={statusTone(p.status)}>{p.status}</Badge>{p.failureReason && <div className="text-xs text-ink-3 mt-1">{p.failureReason}</div>}</td>
                 <td className="text-xs whitespace-nowrap">{dateTime(p.createdAt)}</td>
+                <td className="text-right">
+                  {p.status !== 'verified' && p.status !== 'refunded' && (
+                    <Button size="sm" variant="secondary" loading={busyId === p.transactionRef} onClick={() => checkPayment(p.transactionRef)}>
+                      Check with Paystack
+                    </Button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

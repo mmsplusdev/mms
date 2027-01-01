@@ -5,12 +5,13 @@ import { type AuthedRequest, requireAuth } from '../auth.ts';
 import type { AppContext } from '../context.ts';
 import { HttpError, naira, parse, sha256 } from '../http.ts';
 import { rateLimit, recordFraudSignals } from '../services/guards.ts';
-import { initiatePurchase, sendReceipt, settlePayment, toPaymentDto } from '../services/payments.ts';
+import { initiatePurchase, reconcileCreditPayments, sendReceipt, settlePayment, toPaymentDto } from '../services/payments.ts';
 import { settleTransfer } from '../services/payouts.ts';
 import { settlePremiumPayment } from '../services/premium.ts';
 import { settleCampaignPayment } from './campaigns.ts';
 import { setSetting } from '../services/settings.ts';
-import { getWalletSummary, type PaymentRow } from '../services/wallet.ts';
+import { getWalletSummary, type PaymentRow, transferCredits } from '../services/wallet.ts';
+import { emailUser } from '../services/mailer.ts';
 
 export function createPaymentsRouter(ctx: AppContext): Router {
   const router = Router();
@@ -43,6 +44,10 @@ export function createPaymentsRouter(ctx: AppContext): Router {
 
   router.get('/reader/dashboard', requireAuth, async (req: AuthedRequest, res) => {
     const userId = req.authUser!.id;
+    // A purchase nobody confirmed yet is asked about again before the wallet is shown.
+    const recheck = reconcileCreditPayments(ctx, { userId, limit: 3 }).catch(() => undefined);
+    ctx.background(recheck);
+    await Promise.race([recheck, new Promise((resolve) => setTimeout(resolve, 4000))]);
     const wallet = await getWalletSummary(ctx.db, userId);
     const purchases = await ctx.db.query<{
       id: string;
@@ -151,6 +156,90 @@ export function createPaymentsRouter(ctx: AppContext): Router {
         description: l.description,
         createdAt: l.created_at,
       })),
+    });
+  });
+
+  // ------------------------------------------------------------ sending credits to a friend
+  /** "Amaka Nwosu" becomes "Amaka N.": enough to recognise a friend, not a full name to a stranger. */
+  const shortName = (name: string) => {
+    const parts = name.trim().split(/\s+/).filter(Boolean);
+    return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1]![0]!.toUpperCase()}.` : (parts[0] ?? 'A reader');
+  };
+  const findRecipient = async (senderId: string, email: string) => {
+    const r = await ctx.db.one<{ id: string; name: string; status: string }>('SELECT id, name, status FROM users WHERE email = $1', [email.trim().toLowerCase()]);
+    if (r?.id === senderId) throw new HttpError(400, 'That is your own email address. Enter your friend’s email.');
+    if (!r || r.status !== 'active') {
+      throw new HttpError(404, 'We could not find an MMS PLUS account with that email address. Check it, or ask your friend to sign up first.');
+    }
+    return r;
+  };
+  const transferInput = z.object({
+    email: z.email('Enter your friend’s email address.').max(200),
+    credits: z.coerce.number().int('Send a whole number of credits.').min(1, 'Send at least 1 credit.').max(100_000, 'That is more than one transfer can carry.'),
+  });
+
+  /** Step one: who the credits would go to, so the sender can check the name before anything moves. */
+  router.post('/wallet/transfers/check', requireAuth, async (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    const body = parse(transferInput, req.body);
+    await rateLimit(ctx.db, `transfer-check:${me.id}`, 30, 60 * 60);
+    const r = await findRecipient(me.id, body.email);
+    const wallet = await getWalletSummary(ctx.db, me.id);
+    if (wallet.purchasedCredits < body.credits) {
+      throw new HttpError(
+        400,
+        wallet.purchasedCredits === 0
+          ? 'You have no paid credits to send. Bonus credits cannot be sent; buy credits first.'
+          : `You can send up to ${wallet.purchasedCredits} paid ${wallet.purchasedCredits === 1 ? 'credit' : 'credits'}. Bonus credits cannot be sent.`
+      );
+    }
+    res.json({ recipient: { name: shortName(r.name) }, credits: body.credits, sendable: wallet.purchasedCredits });
+  });
+
+  /** Step two: send. The browser's key makes a retry safe; the same key never sends twice. */
+  router.post('/wallet/transfers', requireAuth, async (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    if (!me.emailVerified) throw new HttpError(403, 'Confirm your email address before sending credits.', { emailUnverified: true });
+    const body = parse(
+      transferInput.extend({
+        note: z.string().trim().max(200, 'Keep the message under 200 characters.').default(''),
+        idempotencyKey: z.string().min(8).max(80),
+      }),
+      req.body
+    );
+    await rateLimit(ctx.db, `transfer:${me.id}`, 10, 60 * 60);
+    const recent = await ctx.db.one<{ n: number }>(
+      "SELECT count(*)::int AS n FROM credit_transfers WHERE sender_id = $1 AND created_at > now() - interval '24 hours' AND idempotency_key <> $2",
+      [me.id, body.idempotencyKey]
+    );
+    if ((recent?.n ?? 0) >= 20) throw new HttpError(429, 'You have made 20 transfers in the last 24 hours. You can send more tomorrow.');
+    const r = await findRecipient(me.id, body.email);
+    const result = await transferCredits(ctx.db, {
+      senderId: me.id,
+      recipientId: r.id,
+      credits: body.credits,
+      note: body.note,
+      idempotencyKey: body.idempotencyKey,
+      senderName: shortName(me.name),
+      recipientName: shortName(r.name),
+    });
+    if (!result.repeated) {
+      const balance = (await getWalletSummary(ctx.db, r.id)).totalCredits;
+      ctx.background(
+        emailUser(ctx, r.id, (u) => ({
+          template: 'credits_received',
+          name: u.name,
+          fromName: me.name,
+          credits: result.credits,
+          note: body.note || null,
+          reference: result.reference,
+          balance,
+        }))
+      );
+    }
+    res.status(result.repeated ? 200 : 201).json({
+      transfer: { reference: result.reference, credits: result.credits, recipientName: shortName(r.name), createdAt: result.createdAt, repeated: result.repeated },
+      wallet: await getWalletSummary(ctx.db, me.id),
     });
   });
 

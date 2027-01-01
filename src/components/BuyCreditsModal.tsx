@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, CreditCard, Landmark, Lock, ShieldCheck, Smartphone } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { openCheckout, preloadCheckout } from '../lib/paystack.ts';
@@ -6,6 +6,7 @@ import { naira } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
 import type { CreditPackage } from '../types/mms.ts';
 import { Alert, Button, errorMessage, Modal, Skeleton } from './ui.tsx';
+import { useToast } from './Toast.tsx';
 
 const METHODS = [
   { id: 'any', label: 'Any method', icon: ShieldCheck },
@@ -16,7 +17,10 @@ const METHODS = [
 
 /** Package picker that hands the reader to Paystack's secure checkout. */
 export function BuyCreditsModal() {
-  const { buyCreditsOpen, closeBuyCredits, settings, wallet } = useSession();
+  const { buyCreditsOpen, closeBuyCredits, settings, wallet, setWallet } = useSession();
+  const toast = useToast();
+  /** The checkout being watched after the popup closed; cleared when another starts. */
+  const watching = useRef<string | null>(null);
   const [packages, setPackages] = useState<CreditPackage[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [method, setMethod] = useState('any');
@@ -45,16 +49,46 @@ export function BuyCreditsModal() {
     try {
       const start = await api.initiatePayment(selected, method);
       // Paystack's popup (or its own page) hands the reader to /payments/callback?reference=… when done.
+      watching.current = null;
       const outcome = await openCheckout(start, { publicKey: settings?.paystackPublicKey, callbackPath: '/payments/callback' });
       if (outcome === 'cancelled') {
         setBusy(false);
-        setNotice('Checkout closed. Nothing was charged. Pick a package to try again.');
+        // Closing the popup does not mean nothing was paid: a bank transfer or USSD payment can
+        // still be on its way. Ask Paystack now, and keep asking for two minutes.
+        setNotice(
+          `Checkout closed. If you paid, for example by bank transfer, don’t pay again: we are checking with Paystack and your credits will appear on their own. Reference ${start.reference}.`
+        );
+        void watchPayment(start.reference);
       }
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
     }
   };
+
+  const watchPayment = async (reference: string) => {
+    watching.current = reference;
+    for (let i = 0; i < 13; i++) {
+      if (i) await new Promise((resolve) => setTimeout(resolve, 10_000));
+      if (watching.current !== reference) return;
+      try {
+        const r = await api.verifyPayment(reference);
+        if (r.status === 'verified') {
+          watching.current = null;
+          setWallet(r.wallet);
+          setNotice(null);
+          toast(r.alreadyVerified ? 'Your payment is confirmed. The credits are in your wallet.' : `Payment confirmed. ${r.message}`);
+          return;
+        }
+      } catch {
+        // Nothing paid yet as far as Paystack knows; a transfer can still arrive, so keep asking.
+      }
+    }
+  };
+  // Stop watching when the window closes; the site keeps checking on the next visit and every half hour.
+  useEffect(() => {
+    if (!buyCreditsOpen) watching.current = null;
+  }, [buyCreditsOpen]);
 
   const pkg = packages?.find((p) => p.id === selected);
   const perCredit = (p: CreditPackage) => p.priceNaira / (p.credits + p.bonusCredits);

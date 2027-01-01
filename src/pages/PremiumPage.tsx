@@ -52,7 +52,7 @@ export function PremiumPage() {
     try {
       const start = await api.premium.checkout(m, currency);
       if ((await openCheckout(start, { publicKey: settings?.paystackPublicKey, callbackPath: '/premium/payment-callback' })) === 'cancelled') {
-        setNotice('Checkout closed. Nothing was charged.');
+        setNotice('Checkout closed. If you paid, for example by bank transfer, don’t pay again: Premium switches on by itself as soon as Paystack confirms the payment.');
         setBusy(false);
       }
     } catch (err) {

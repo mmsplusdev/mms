@@ -1,4 +1,7 @@
 import type {
+  CreditTransferCheck,
+  CreditTransferResult,
+  PaymentStatus,
   AdCopyRequest,
   AdCopyResult,
   BusinessBlurbRequest,
@@ -374,6 +377,9 @@ export const api = {
 
   // Wallet and payments
   readerDashboard: () => get<ReaderDashboardData>('/reader/dashboard'),
+  /** Sending credits to a friend: check the name first, then send. */
+  checkTransfer: (input: { email: string; credits: number }) => post<CreditTransferCheck>('/wallet/transfers/check', input),
+  sendCredits: (input: { email: string; credits: number; note: string; idempotencyKey: string }) => post<CreditTransferResult>('/wallet/transfers', input),
   initiatePayment: (packageId: string, paymentMethod: string) =>
     post<{ payment: PaymentTransaction; authorizationUrl: string; accessCode: string; reference: string }>('/payments/initiate', { packageId, paymentMethod }),
   verifyPayment: (reference: string) => post<VerifyPaymentResult>('/payments/verify', { reference }),
@@ -490,6 +496,9 @@ export const api = {
 
   // Admin
   admin: {
+    /** Asks Paystack about a credit purchase now; credits the buyer if it was paid. */
+    checkPayment: (ref: string) =>
+      post<{ status: PaymentStatus; credited: boolean; message: string }>(`/admin/payments/${encodeURIComponent(ref)}/check`),
     contentReports: (status = 'open') => get<{ reports: ContentReportRow[] }>(`/admin/content-reports${qs({ status })}`),
     resolveReport: (id: string, action: 'dismiss' | 'takedown' | 'hide_comment' | 'stop_campaign', note: string) =>
       post<{ ok: true; status: string }>(`/admin/content-reports/${id}/resolve`, { action, note }),

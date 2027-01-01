@@ -335,7 +335,16 @@ export interface CreditLedgerEntry {
   deltaPromo: number;
   balancePurchasedAfter: number;
   balancePromoAfter: number;
-  entryType: 'purchase' | 'promo_grant' | 'article_unlock' | 'refund_restore' | 'admin_adjustment';
+  entryType:
+    | 'purchase'
+    | 'promo_grant'
+    | 'article_unlock'
+    | 'refund_restore'
+    | 'admin_adjustment'
+    | 'promo_expiry'
+    | 'platform_error_restore'
+    | 'transfer_out'
+    | 'transfer_in';
   referenceId: string;
   description: string;
   createdAt: string;
@@ -1452,4 +1461,16 @@ export interface AdminPremiumData {
   /** Whether Paystack's payment notices are reaching the site. */
   webhook: { url: string; lastReceivedAt: string | null; receivedThisWeek: number; lastRejectedAt: string | null };
   paystackMode: 'test' | 'live' | null;
+}
+
+/** Credits sent from one reader's wallet to a friend's. */
+export interface CreditTransferCheck {
+  recipient: { name: string };
+  credits: number;
+  /** Paid credits the sender can send; bonus credits cannot be sent. */
+  sendable: number;
+}
+export interface CreditTransferResult {
+  transfer: { reference: string; credits: number; recipientName: string; createdAt: string; repeated: boolean };
+  wallet: WalletSummary;
 }

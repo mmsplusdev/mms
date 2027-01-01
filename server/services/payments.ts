@@ -153,7 +153,8 @@ export async function settlePayment(ctx: AppContext, reference: string, expectUs
         'UPDATE payment_transactions SET status = $1, gateway_status = $2, gateway_channel = $3, failure_reason = $4 WHERE id = $5',
         [finalStatus, gateway.status, gateway.channel, gateway.gateway_response ?? gateway.status, payment.id]
       );
-      if (finalStatus === 'failed') {
+      // Asking again about a payment already marked failed raises no new alert.
+      if (finalStatus === 'failed' && payment.status !== 'failed') {
         const failures = await q.one<{ n: number }>(
           "SELECT count(*)::int AS n FROM payment_transactions WHERE user_id = $1 AND status = 'failed' AND created_at >= now() - interval '30 minutes'",
           [payment.user_id]
@@ -180,7 +181,7 @@ export async function settlePayment(ctx: AppContext, reference: string, expectUs
       : outcome.status === 'pending'
         ? 'Your bank has not confirmed the payment yet. Credits will appear as soon as it does.'
         : outcome.status === 'abandoned'
-          ? 'The payment was cancelled before it completed. No money was taken.'
+          ? 'Paystack has no completed payment for this checkout yet. If you paid by bank transfer or USSD, it can take a few minutes: your credits will appear on their own, so please don’t pay twice.'
           : 'The payment did not go through. No credits were added.';
 
   return {
@@ -218,7 +219,50 @@ export async function sendReceipt(ctx: AppContext, result: SettleResult): Promis
   }
 }
 
-/** Marks pending payments older than a day as abandoned (daily job). */
+/**
+ * Asks Paystack again about credit purchases nobody confirmed: the buyer closed checkout before
+ * the return page, paid by bank transfer, or the webhook never arrived. Paystack is the source of
+ * truth, so a payment it reports as successful is credited, however it was marked before. A buyer's
+ * own visit asks at most every two minutes; the half-hourly sweep asks less often as a payment
+ * ages, least recently asked first, for three days after the purchase.
+ */
+export async function reconcileCreditPayments(ctx: AppContext, opts: { userId?: string; limit?: number } = {}): Promise<{ checked: number; verified: number }> {
+  if (!ctx.paystack.configured) return { checked: 0, verified: 0 };
+  const due = await ctx.db.query<{ ref: string }>(
+    `UPDATE payment_transactions SET checked_at = now()
+     WHERE id IN (
+       SELECT id FROM payment_transactions
+       WHERE status IN ('pending', 'abandoned', 'failed')
+         AND created_at < now() - interval '2 minutes'
+         AND created_at > now() - interval '3 days'
+         -- The buyer's own visit asks every two minutes; the sweep asks less often as a payment ages.
+         AND (checked_at IS NULL OR checked_at < now() - CASE
+               WHEN $1::text IS NOT NULL OR created_at > now() - interval '1 hour' THEN interval '2 minutes'
+               WHEN created_at > now() - interval '1 day' THEN interval '25 minutes'
+               ELSE interval '3 hours' END)
+         AND ($1::text IS NULL OR user_id = $1)
+       ORDER BY checked_at ASC NULLS FIRST, created_at DESC
+       LIMIT $2
+       FOR UPDATE SKIP LOCKED
+     )
+     RETURNING transaction_ref AS ref`,
+    [opts.userId ?? null, opts.limit ?? 50]
+  );
+  let verified = 0;
+  for (const { ref } of due) {
+    try {
+      const result = await settlePayment(ctx, ref);
+      await sendReceipt(ctx, result);
+      if (result.newlyCredited) verified++;
+    } catch (err) {
+      console.error('[payments] could not check credit payment', ref, err instanceof Error ? err.message : err);
+    }
+  }
+  if (verified) console.info('[payments] credits confirmed on a later check', { verified, checked: due.length });
+  return { checked: due.length, verified };
+}
+
+/** Marks pending payments older than a day as abandoned (daily job). They are still rechecked for three days after purchase. */
 export async function expireStalePayments(q: Queryable): Promise<number> {
   return q.run(
     `UPDATE payment_transactions SET status = 'abandoned', failure_reason = 'Expired without confirmation'

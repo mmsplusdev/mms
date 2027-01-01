@@ -24,6 +24,20 @@ const MEDIA_KINDS: Record<string, { types: string[]; maxBytes: number; private: 
   captions: { types: ['text/vtt'], maxBytes: 512 * 1024, private: true },
 };
 
+/** Reads what is being uploaded from the client payload. Anything unreadable is refused. */
+export function uploadKind(payload: string | null): string {
+  if (!payload || payload === 'article' || payload === 'article-image') return 'article-image';
+  if (payload === 'avatar') return 'avatar';
+  try {
+    const kind = (JSON.parse(payload) as { kind?: unknown }).kind;
+    if (kind === undefined) return 'article-image';
+    if (typeof kind === 'string') return kind === 'article' ? 'article-image' : kind;
+  } catch {
+    // fall through
+  }
+  throw new HttpError(400, 'Unsupported upload request.');
+}
+
 /**
  * Issues short-lived Vercel Blob client tokens so the browser uploads images
  * straight to Blob storage (function bodies are capped at 4.5 MB).
@@ -43,15 +57,9 @@ export function createUploadsRouter(ctx: AppContext): Router {
     }
     await rateLimit(ctx.db, `upload:${user.id}`, 40, 60 * 60);
 
-    // clientPayload names what is being uploaded; older clients send 'avatar' or nothing.
-    let kind = 'article-image';
-    try {
-      const payload = (body.payload as { clientPayload?: string | null } | undefined)?.clientPayload ?? null;
-      if (payload === 'avatar') kind = 'avatar';
-      else if (payload) kind = (JSON.parse(payload) as { kind?: string }).kind ?? kind;
-    } catch {
-      throw new HttpError(400, 'Unsupported upload request.');
-    }
+    // clientPayload names what is being uploaded: JSON ({"kind": …}) or, from the story and profile
+    // image buttons of earlier builds still open in a browser, the bare word 'article' or 'avatar'.
+    const kind = uploadKind((body.payload as { clientPayload?: string | null } | undefined)?.clientPayload ?? null);
     const media = MEDIA_KINDS[kind];
     if (!media && kind !== 'avatar' && kind !== 'article-image') throw new HttpError(400, 'Unsupported upload type.');
     const settings = await getSettings(ctx.db);

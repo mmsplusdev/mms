@@ -186,7 +186,7 @@ export function CampaignEditorPage() {
         if (err instanceof ApiError && err.status === 402) {
           const r = await api.ads.checkout(c.id);
           if ((await goToCheckout(r, settings?.paystackPublicKey)) === 'cancelled') {
-            navigate(`/ads/campaigns/${c.id}`, { state: { notice: 'Saved. Checkout was closed, so nothing was charged. Pay from here when you are ready.' } });
+            navigate(`/ads/campaigns/${c.id}`, { state: { notice: 'Saved. Checkout was closed. If you paid, don’t pay again: this page updates when Paystack confirms it. Otherwise, pay from here when you are ready.' } });
           }
           return;
         }
