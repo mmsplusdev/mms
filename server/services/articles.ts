@@ -51,7 +51,7 @@ export function toSummary(a: Omit<ArticleRow, 'full_content'>, settings: Setting
     authorId: a.author_id,
     authorName: a.author_name,
     readTimeMinutes: a.read_time_minutes,
-    // Only the opening paragraph is free; the rest of the story is for readers who pay.
+    // Only the opening paragraphs are free; the rest of the story is for readers who pay.
     previewContent: freeOpening(a.preview_content),
     coverImageUrl: a.cover_image_url,
     publishedAt: a.published_at ?? a.updated_at,
@@ -283,7 +283,7 @@ export async function getArticleForViewer(
   return {
     ...summary,
     status: a.status,
-    // Readers who have not paid see the story's first paragraph; everyone else the whole story.
+    // Readers who have not paid see the story's first paragraphs; everyone else the whole story.
     previewContent: freeOpening(story),
     fullContent: open ? story : null,
     access,

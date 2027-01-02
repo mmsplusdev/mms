@@ -80,7 +80,7 @@ const articleBody = z.object({
 type ArticleBody = z.infer<typeof articleBody>;
 
 /**
- * One story text. The free part is its first paragraph, stored as the preview for cards and
+ * One story text. The free part is its first paragraphs (freeOpening), stored as the preview for cards and
  * search. A separate preview sent by an older editor is kept: put in front of the story when the
  * story does not already begin with it.
  */

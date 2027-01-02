@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, Mail, PencilLine, Phone, ShieldCheck, Sparkles, XCircle } from 'lucide-react';
 import { MarkdownEditor } from '../../components/MarkdownEditor.tsx';
+import { FREE_PARAGRAPHS } from '../../lib/text.ts';
 import { VerifiedBadge } from '../../components/VerifiedBadge.tsx';
 import { CategoryLabel } from '../../components/ArticleCard.tsx';
 import { Alert, Badge, Button, buttonClass, Card, EmptyState, errorMessage, Field, Input, Modal, Page, Select, Spinner, statusTone, Textarea } from '../../components/ui.tsx';
@@ -455,8 +456,8 @@ function AiAssessmentPanel({ articleId, initial }: { articleId: string; initial:
 }
 
 /**
- * The editor's pen: headline, subtitle, summary, section and the story text. The first paragraph
- * stays the free part for readers. For a live story, the changes show straight away.
+ * The editor's pen: headline, subtitle, summary, section and the story text. The first paragraphs
+ * stay the free part for readers. For a live story, the changes show straight away.
  */
 function StoryEditDialog({ article, onClose, onSaved }: { article: AdminArticleRow; onClose: () => void; onSaved: (changed: string[]) => void }) {
   const [story, setStory] = useState<EditableStory | null>(null);
@@ -520,7 +521,7 @@ function StoryEditDialog({ article, onClose, onSaved }: { article: AdminArticleR
               </Select>
             )}
           </Field>
-          <Field label="Story" hint="The first paragraph is free for every reader; the rest is for readers who unlock the story.">
+          <Field label="Story" hint={`The first ${FREE_PARAGRAPHS} paragraphs are free for every reader; the rest is for readers who unlock the story.`}>
             {(id) => <MarkdownEditor id={id} value={story.fullContent} onChange={(v) => set('fullContent', v)} rows={16} allowImages={false} />}
           </Field>
           <Field label="Summary for the editors" hint="The writer’s 100 to 200 word summary.">

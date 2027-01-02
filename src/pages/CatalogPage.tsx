@@ -358,7 +358,7 @@ function Hero() {
 
 function FactStrip({ minCredits, creditValue }: { minCredits: number | null; creditValue: number }) {
   const facts = [
-    { icon: BookOpenCheck, title: 'Free preview on every story', body: 'Read the opening before you spend a credit.' },
+    { icon: BookOpenCheck, title: 'Free preview on every story', body: 'Read the first three paragraphs before you spend a credit.' },
     { icon: Coins, title: minCredits ? `From ${naira(minCredits * creditValue)} a story` : 'Pay per story', body: 'Prepaid credits. No subscription, no auto-renewal.' },
     { icon: Landmark, title: 'Card, transfer or USSD', body: 'Top up in naira, secured by Paystack.' },
     { icon: RotateCcw, title: 'Not what you expected?', body: 'Ask for your credits back and an editor will review it.' },

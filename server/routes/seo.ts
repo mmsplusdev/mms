@@ -37,6 +37,8 @@ export function injectMeta(template: string, meta: PageMeta): string {
   const stripped = template
     .replace(/<title>[\s\S]*?<\/title>/i, '')
     .replace(/<link rel="canonical"[^>]*>\s*/gi, '')
+    .replace(/<!-- Tells search engines[^>]*-->\s*/gi, '')
+    .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>\s*/gi, '')
     .replace(/<meta (name|property)="(description|og:[^"]+|twitter:[^"]+|robots)"[^>]*>\s*/gi, '');
   const tags = [
     `<title>${esc(meta.title)}</title>`,

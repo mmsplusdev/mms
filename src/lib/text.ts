@@ -31,16 +31,56 @@ function blocksOf(md: string): string[] {
 /** A block that is not reading text: a heading, a picture, a rule, a comment or a table. */
 const notProse = (b: string) => /^(#{1,6}\s|!\[|<!--|\||(?:[-*_]\s*){3,}$)/.test(b) || countWords(b) === 0;
 
+/** How many paragraphs of a paid story every reader can read free, to decide whether to unlock it. */
+export const FREE_PARAGRAPHS = 3;
+
+/** A picture, a rule, a comment or a table: never part of the free reading. */
+const notText = (b: string) => /^(!\[|<!--|\||(?:[-*_]\s*){3,}$)/.test(b) || countWords(b) === 0;
+const isHeading = (b: string) => /^#{1,6}\s/.test(b);
+const isListOrQuote = (b: string) => /^([-*+]\s|\d+[.)]\s|>)/.test(b);
+
 /**
- * What every reader can read before paying: the story's first paragraph. A very short opening
- * (a dateline, a one-line hook) brings the next paragraph with it, so the free part reads as a
- * paragraph, not a fragment. Headings and pictures are skipped: they are part of the paid story.
+ * A short line that is not a sentence: a title typed into the story, a tagline in italics or bold,
+ * a dateline. It does not count as one of the free paragraphs.
+ */
+function isLabel(b: string): boolean {
+  if (isListOrQuote(b)) return false;
+  const text = plainText(b).replace(/\s+/g, ' ').trim();
+  const words = countWords(text);
+  const emphasised = /^(\*{1,3}|_{1,3})\S[\s\S]*\S\1$/.test(b.trim());
+  return (words < 12 && !/[.!?…:;]["”’)\]]*$/.test(text)) || (emphasised && words < 25);
+}
+
+/**
+ * What every reader can read before paying: the story's first three paragraphs, so they get a
+ * real taste of it. Headings, pictures and short title or tagline lines at the top are skipped
+ * (the page already shows the headline and subtitle) and never count as paragraphs; subheadings
+ * between the free paragraphs come along. Half of a short story always stays for paying readers,
+ * though the first paragraph is always free.
  */
 export function freeOpening(md: string): string {
-  const prose = blocksOf(md).filter((b) => !notProse(b));
-  if (!prose.length) return '';
-  const first = prose[0]!;
-  return countWords(first) < 25 && prose[1] ? `${first}\n\n${prose[1]}` : first;
+  const blocks = blocksOf(md).filter((b) => !notText(b));
+  const total = blocks.reduce((n, b) => n + countWords(b), 0);
+  const out: string[] = [];
+  let pending: string[] = [];
+  let words = 0;
+  let paragraphs = 0;
+  for (const b of blocks) {
+    if (isHeading(b) || isLabel(b)) {
+      // Kept only if a free paragraph follows it.
+      if (paragraphs) pending.push(b);
+      continue;
+    }
+    const add = countWords(b) + pending.reduce((n, x) => n + countWords(x), 0);
+    if (paragraphs && words + add > total / 2) break;
+    out.push(...pending, b);
+    pending = [];
+    words += add;
+    if (++paragraphs >= FREE_PARAGRAPHS) break;
+  }
+  // A story made only of short lines (a poem, a list of notes): its first few lines.
+  if (!paragraphs) return blocks.filter((b) => !isHeading(b)).slice(0, FREE_PARAGRAPHS).join('\n\n');
+  return out.join('\n\n');
 }
 
 /**

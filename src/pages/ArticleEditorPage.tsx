@@ -19,7 +19,7 @@ import { api, type ArticleInput } from '../lib/api.ts';
 import { ARTICLE_STATUS_LABEL, date, naira } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
 import { useToast } from '../components/Toast.tsx';
-import { countWords, freeOpening, stripMarkdown, wholeStory } from '../lib/text.ts';
+import { countWords, FREE_PARAGRAPHS, freeOpening, stripMarkdown, wholeStory } from '../lib/text.ts';
 import { CREATOR_REVENUE_SHARE, CREATOR_SHARE_PCT, estimateReadTimeMinutes } from '../lib/walletEngine.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import {
@@ -358,7 +358,7 @@ export function ArticleEditorPage() {
                     fullContent: wholeStory(doc.preview, doc.body),
                     readTimeMinutes: estimateReadTimeMinutes(`${doc.preview}\n${doc.body}`),
                   }));
-                  toast(`Imported ${doc.fileName}: ${doc.words.toLocaleString('en-NG')} words. Check the story below: its first paragraph is free for everyone.${doc.droppedImages ? ' Pictures in the file were not imported; add them as the cover or in a photo story.' : ''}`);
+                  toast(`Imported ${doc.fileName}: ${doc.words.toLocaleString('en-NG')} words. Check the story below: its first ${FREE_PARAGRAPHS} paragraphs are free for everyone.${doc.droppedImages ? ' Pictures in the file were not imported; add them as the cover or in a photo story.' : ''}`);
                 }}
                 onError={(message) => toast(message, 'error')}
               />
@@ -398,7 +398,7 @@ export function ArticleEditorPage() {
             <div className="mt-8 pt-7 border-t border-line">
               <Field
                 label={form.contentType === 'article' ? 'Your story' : 'Story text'}
-                hint={isFree ? 'Free to read for everyone.' : 'Everyone can read your first paragraph free; readers unlock the rest.'}
+                hint={isFree ? 'Free to read for everyone.' : `Everyone can read your first ${FREE_PARAGRAPHS} paragraphs free; readers unlock the rest.`}
               >
                 {(fid) => (
                   <MarkdownEditor
@@ -407,7 +407,7 @@ export function ArticleEditorPage() {
                     onChange={(v) => set('fullContent', v)}
                     rows={form.contentType === 'article' ? 20 : 10}
                     ai={assist}
-                    placeholder="Write your story. Open with the news, the number or the question it answers: the first paragraph is free for everyone."
+                    placeholder={`Write your story. Open with the news, the number or the question it answers: the first ${FREE_PARAGRAPHS} paragraphs are free for everyone.`}
                   />
                 )}
               </Field>
@@ -644,7 +644,7 @@ export function ArticleEditorPage() {
   );
 }
 
-/** What every reader sees before paying: the story's first paragraph, then the lock. */
+/** What every reader sees before paying: the story's first paragraphs, then the lock. */
 function FreeOpening({ text, cost }: { text: string; cost: number | null | undefined }) {
   return (
     <div className="mt-6 rounded-lg border border-line bg-surface-2/50 px-4 py-4">
@@ -652,9 +652,15 @@ function FreeOpening({ text, cost }: { text: string; cost: number | null | undef
         <Unlock className="w-3.5 h-3.5" /> Free for everyone
       </div>
       {text ? (
-        <div className="mt-2 text-[14.5px] leading-relaxed text-ink-2 line-clamp-6">{stripMarkdown(text, 1200)}</div>
+        <div className="mt-2 space-y-2 text-[14.5px] leading-relaxed text-ink-2">
+          {text.split(/\n\s*\n/).map((p, i) => (
+            <p key={i} className="line-clamp-4">
+              {stripMarkdown(p, 600)}
+            </p>
+          ))}
+        </div>
       ) : (
-        <p className="mt-2 text-[14px] text-ink-3">Your first paragraph will show here. It is what every reader sees before paying.</p>
+        <p className="mt-2 text-[14px] text-ink-3">Your first {FREE_PARAGRAPHS} paragraphs will show here. They are what every reader sees before paying.</p>
       )}
       <div className="mt-4 flex items-center gap-3" aria-hidden="true">
         <span className="flex-1 border-t-2 border-dashed border-brass/50" />

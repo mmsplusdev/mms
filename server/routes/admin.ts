@@ -652,7 +652,7 @@ export function createAdminRouter(ctx: AppContext): Router {
 
   /**
    * Editors' changes to a submission (or a live story): headline, subtitle, summary, text and
-   * section. The free first paragraph follows the text. Every change is in the audit log.
+   * section. The free opening paragraphs follow the text. Every change is in the audit log.
    */
   router.patch('/admin/articles/:id/content', async (req: AuthedRequest, res) => {
     const body = parse(

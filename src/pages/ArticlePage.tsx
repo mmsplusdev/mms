@@ -262,9 +262,10 @@ export function ArticlePage() {
             </>
           ) : (
             <>
-              <div className="relative">
+              <div className="relative pb-8">
                 <Markdown dropCap>{article.previewContent}</Markdown>
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-canvas via-canvas/85 to-transparent" />
+                {/* A soft edge that sits mostly below the text: every free line stays readable. */}
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-canvas to-transparent" />
               </div>
               {article.attachment && <StoryAttachment article={article} onLockedClick={toPaywall} />}
 

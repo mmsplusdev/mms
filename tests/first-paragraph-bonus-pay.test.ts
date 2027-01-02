@@ -3,6 +3,8 @@ import { after, before, describe, test } from 'node:test';
 import { freeOpening, wholeStory } from '../src/lib/text.ts';
 import { grantPromoCredits } from '../server/services/wallet.ts';
 import { drawWithMuse, ImageServiceError } from '../server/services/coverImage.ts';
+import { injectMeta } from '../server/routes/seo.ts';
+import { readFileSync } from 'node:fs';
 import { startTestServer, type TestServer } from './helpers.ts';
 
 let srv: TestServer;
@@ -19,12 +21,40 @@ const as = async (email: string) => {
   return c;
 };
 
-describe('the free part of a story is its first paragraph', () => {
-  test('the opening skips headings and pictures, and a very short first line brings the next one with it', () => {
-    assert.equal(freeOpening('# Headline\n\n![Port](x.jpg)\n\nThe first real paragraph of the story, long enough to stand on its own as the free part for every single reader who arrives here from a shared link.\n\nThe second.'),
-      'The first real paragraph of the story, long enough to stand on its own as the free part for every single reader who arrives here from a shared link.');
-    assert.equal(freeOpening('LAGOS —\n\nThe port reopened on Monday.\n\nThe third paragraph stays locked.'), 'LAGOS —\n\nThe port reopened on Monday.');
+// A paragraph of about 40 words, numbered so each can be found.
+const para = (n: number) =>
+  `Paragraph ${n} of the story carries real reporting: who said what at the terminal, what the new rules mean for importers and truckers, and why the change matters for prices in the market this year and next year.`;
+
+describe('the free part of a story is its first three paragraphs', () => {
+  test('readers get three real paragraphs; the fourth and the rest are for readers who unlock', () => {
+    const story = [1, 2, 3, 4, 5, 6, 7, 8].map(para).join('\n\n');
+    assert.equal(freeOpening(story), [1, 2, 3].map(para).join('\n\n'));
     assert.equal(freeOpening(''), '');
+  });
+
+  test('a title line and an italic tagline at the top are not “paragraphs”: the free part starts at the story itself', () => {
+    // The shape of a live story that showed readers only these two lines.
+    const story = [
+      'The discipline of wealth: focus, consistency and character',
+      '*A story of focus, consistency and the courage to keep going*',
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map(para),
+    ].join('\n\n');
+    assert.equal(freeOpening(story), [1, 2, 3].map(para).join('\n\n'));
+    // Headings and pictures at the top are skipped too.
+    assert.equal(freeOpening(['# Headline', '![Port](x.jpg)', 'LAGOS —', ...[1, 2, 3, 4, 5, 6].map(para)].join('\n\n')), [1, 2, 3].map(para).join('\n\n'));
+  });
+
+  test('a subheading between free paragraphs comes along; one after the last free paragraph does not', () => {
+    const story = [para(1), '## What changes', para(2), '![Chart](c.png)', para(3), '## The cost', para(4), para(5), para(6), para(7)].join('\n\n');
+    assert.equal(freeOpening(story), [para(1), '## What changes', para(2), para(3)].join('\n\n'), 'pictures stay in the paid story');
+  });
+
+  test('half of a short story always stays locked, but the first paragraph is always free', () => {
+    assert.equal(freeOpening([1, 2, 3, 4].map(para).join('\n\n')), [1, 2].map(para).join('\n\n'));
+    assert.equal(freeOpening('LAGOS —\n\nThe port reopened on Monday.\n\nThe third paragraph stays locked.'), 'The port reopened on Monday.');
+    assert.equal(freeOpening(para(1)), para(1));
+    // A piece made only of short lines still shows its first few.
+    assert.equal(freeOpening('Salt wind\n\nOld cranes\n\nNight shift\n\nMorning tide'), 'Salt wind\n\nOld cranes\n\nNight shift');
   });
 
   test('an older story kept its opening apart from the body: readers who pay get both, once', () => {
@@ -34,12 +64,12 @@ describe('the free part of a story is its first paragraph', () => {
     assert.equal(wholeStory('', 'The body.'), 'The body.');
   });
 
-  test('a locked story shows one paragraph; the unlocked story shows every paragraph', async () => {
+  test('a locked story shows its free opening only; the unlocked story shows every paragraph', async () => {
     const guest = await srv.client().get('/api/articles/art-aviation-cargo-hubs');
     assert.equal(guest.json.article.access, 'locked');
     assert.equal(guest.json.article.fullContent, null);
     assert.ok(guest.json.article.previewContent.startsWith('Agricultural exporters'));
-    assert.ok(!guest.json.article.previewContent.includes('\n\n'), 'only the first paragraph is free');
+    assert.ok(!guest.json.article.previewContent.includes('pre-cooled ULD dollies'), 'this three-paragraph story keeps its end locked');
 
     const amaka = await as('reader@mmsplus.ng');
     assert.equal((await amaka.post('/api/articles/art-aviation-cargo-hubs/unlock')).status, 200);
@@ -48,7 +78,7 @@ describe('the free part of a story is its first paragraph', () => {
     assert.match(open.fullContent, /pre-cooled ULD dollies/);
   });
 
-  test('the writer writes one story; its first paragraph becomes the free part', async () => {
+  test('the writer writes one story; its opening becomes the free part', async () => {
     const chidi = await as('creator@mmsplus.ng');
     const text = 'Shipping lines added a fourth weekly call at Lekki this month, the first new service since the port opened, and importers say dwell times fell by a day.\n\nThe second paragraph, only for readers who unlock.\n\nThe third.';
     const saved = await chidi.post('/api/creator/articles', { category: 'Single story', title: 'A fourth weekly call', fullContent: text, action: 'draft' });
@@ -122,6 +152,40 @@ describe('reads paid with bonus credits pay the writer too', () => {
     await srv.db.tx((q) => refundUnlock(q, earning!.reading_tx_id, 'Test refund'));
     const after = await srv.db.one<{ status: string }>('SELECT status FROM creator_earnings WHERE reading_tx_id = $1', [earning!.reading_tx_id]);
     assert.equal(after?.status, 'reversed');
+  });
+});
+
+describe('how the site shows in search results', () => {
+  const home = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+
+  test('the home page gives a snippet-length description from the welcome copy, and names the site MMS PLUS', () => {
+    const description = /<meta name="description" content="([^"]+)"/.exec(home)?.[1] ?? '';
+    assert.match(description, /^Your voice has value\. Get paid for it\. MMS Plus is an AI-powered publishing and media platform/);
+    assert.ok(description.length <= 160, `search engines cut descriptions at about 160 characters (${description.length})`);
+    assert.match(home, /<title>MMS PLUS — News\. Intelligence\. Research\.<\/title>/);
+    assert.doesNotMatch(home, /pay-and-read|per-click|Maritime &(amp;)? trade intelligence/i);
+
+    const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(home)![1]);
+    const site = ld['@graph'].find((n: { '@type': string }) => n['@type'] === 'WebSite');
+    assert.equal(site.name, 'MMS PLUS');
+    assert.equal(site.url, 'https://www.mmsplus.online/');
+    const org = ld['@graph'].find((n: { '@type': string }) => n['@type'] === 'Organization');
+    assert.equal(org.logo, 'https://www.mmsplus.online/logo-512.png');
+  });
+
+  test('a story page replaces the home page’s description and structured data with its own', () => {
+    const page = injectMeta(home, {
+      title: 'A story — MMS PLUS',
+      description: 'The story’s own summary.',
+      url: 'https://www.mmsplus.online/articles/a-story',
+      jsonLd: { '@context': 'https://schema.org', '@type': 'NewsArticle', headline: 'A story' },
+    });
+    assert.equal(page.match(/application\/ld\+json/g)?.length, 1);
+    assert.match(page, /"@type":"NewsArticle"/);
+    assert.doesNotMatch(page, /"@type": ?"WebSite"/);
+    assert.equal(page.match(/<meta name="description"/g)?.length, 1);
+    assert.match(page, /<meta name="description" content="The story’s own summary\." \/>/);
+    assert.equal(page.match(/<title>/g)?.length, 1);
   });
 });
 

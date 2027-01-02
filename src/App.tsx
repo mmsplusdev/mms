@@ -294,11 +294,11 @@ function Footer() {
             <BrandLogo className="w-[190px] h-auto" />
           </Link>
           <p className="mt-5 max-w-sm text-[14px] leading-relaxed">
-            MMS PLUS Newspapers is a pay-and-read-per-click home for journalism, research, opinion and investigative reporting across Nigeria and Africa. Writers earn
-            {CREATOR_SHARE_PCT}% of every verified read.
+            News. Intelligence. Research. MMS Plus is an AI-powered publishing and media platform for writers, creators, storytellers and journalists. Your
+            stories, your voice, your earnings: writers keep {CREATOR_SHARE_PCT}% of every paid read.
           </p>
           <Link to="/about" className="mt-4 inline-flex items-center gap-1.5 text-[13.5px] font-medium text-gold-light hover:text-paper transition-colors">
-            About MMS PLUS Newspapers <span aria-hidden="true">→</span>
+            About MMS PLUS <span aria-hidden="true">→</span>
           </Link>
           <p className="mt-6 font-mono text-[11px] tracking-[0.14em] text-mist/70">LAGOS · 6.45°N 3.39°E</p>
         </div>
