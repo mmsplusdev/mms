@@ -1,3 +1,4 @@
+import { CREATOR_REVENUE_SHARE, CREATOR_SHARE_PCT } from '../../lib/walletEngine.ts';
 /** Small line illustrations for the "how it works" steps. They follow the text colour. */
 
 const common = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -43,10 +44,10 @@ export function SpotPayout({ className = '' }: { className?: string }) {
     <svg viewBox="0 0 132 96" className={className} aria-hidden="true">
       <g transform="translate(40 48) rotate(-90)">
         <circle r={r} fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="9" />
-        <circle r={r} fill="none" stroke="var(--brass)" strokeWidth="9" strokeDasharray={`${c * 0.8} ${c}`} />
+        <circle r={r} fill="none" stroke="var(--brass)" strokeWidth="9" strokeDasharray={`${c * CREATOR_REVENUE_SHARE} ${c}`} />
       </g>
       <text x="40" y="53" textAnchor="middle" fontSize="15" fontWeight="600" fill="currentColor" fontFamily="Newsreader Variable, Georgia, serif">
-        80%
+        {CREATOR_SHARE_PCT}%
       </text>
       <path d="M74 48 H92 m-6 -6 l6 6 l-6 6" {...common} />
       <path d="M98 36 L112 28 L126 36 Z" {...common} />

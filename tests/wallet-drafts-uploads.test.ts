@@ -270,8 +270,7 @@ describe('story drafts and headlines', () => {
     const chidi = await as('creator@mmsplus.ng');
     const no = (over: Record<string, unknown>) => chidi.post('/api/creator/articles', { ...complete, title: 'Ports', ...over, action: 'submit' });
     assert.match((await no({ title: '   ' })).json.error, /Add a headline/);
-    assert.match((await no({ previewContent: '' })).json.error, /free preview/);
-    assert.match((await no({ fullContent: '' })).json.error, /full story/);
+    assert.match((await no({ previewContent: '', fullContent: '' })).json.error, /Write your story/);
     const photo = await no({ contentType: 'photo', gallery: [{ url: 'https://example.com/p.jpg', alt: '' }], rightsDeclared: true });
     assert.match(photo.json.error, /alt text/);
   });

@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { nairaToKobo } from '../../src/lib/walletEngine.ts';
+import { estimateReadTimeMinutes, nairaToKobo } from '../../src/lib/walletEngine.ts';
+import { freeOpening, wholeStory } from '../../src/lib/text.ts';
 import type {
   AdminArticleRow,
   AdminCommentRow,
@@ -10,6 +11,7 @@ import type {
   AdminUserRow,
   ArticleCategory,
   AuditLogEntry,
+  EditableStory,
   RefundRequestRecord,
   StaffRole,
   UserRole,
@@ -98,9 +100,13 @@ export function createAdminRouter(ctx: AppContext): Router {
     const walletAgg = (await ctx.db.one<{ unused: number; unused_value: number | string }>(
       "SELECT COALESCE(SUM(purchased_credits + promo_credits), 0)::bigint AS unused, COALESCE(SUM(purchased_value_kobo), 0)::bigint AS unused_value FROM reader_wallets WHERE user_id NOT IN (SELECT id FROM users WHERE status = 'deleted')"
     ))!;
-    const rev = (await ctx.db.one<{ gross: number; platform: number; creator: number }>(
-      `SELECT COALESCE(SUM(gross_kobo), 0)::bigint AS gross, COALESCE(SUM(platform_share_kobo), 0)::bigint AS platform,
-              COALESCE(SUM(creator_share_kobo), 0)::bigint AS creator
+    const rev = (await ctx.db.one<{ gross: number; platform: number; creator: number; bonus: number }>(
+      // Reads paid with bonus credits: MMS PLUS pays the writer, so they add to what writers earn
+      // but not to revenue, and the platform's share is net of that cost.
+      `SELECT COALESCE(SUM(gross_kobo - promo_funded_kobo), 0)::bigint AS gross,
+              COALESCE(SUM(platform_share_kobo - promo_funded_kobo), 0)::bigint AS platform,
+              COALESCE(SUM(creator_share_kobo), 0)::bigint AS creator,
+              COALESCE(SUM(promo_funded_kobo), 0)::bigint AS bonus
        FROM creator_earnings WHERE status = 'available'`
     ))!;
     const pay = (await ctx.db.one<{ failed: number; pending: number }>(
@@ -212,6 +218,7 @@ export function createAdminRouter(ctx: AppContext): Router {
         totalUnlockedRevenueNaira: naira(rev.gross),
         platformCommissionNaira: naira(rev.platform),
         creatorEarningsNaira: naira(rev.creator),
+        bonusReadsCostNaira: naira(rev.bonus),
         failedPaymentsCount: pay.failed,
         pendingPaymentsCount: pay.pending,
         totalReferrals: ref.total,
@@ -285,6 +292,7 @@ export function createAdminRouter(ctx: AppContext): Router {
         'totalUnlockedRevenueNaira',
         'platformCommissionNaira',
         'creatorEarningsNaira',
+        'bonusReadsCostNaira',
         'failedPaymentsCount',
         'pendingPaymentsCount',
         'totalReferrals',
@@ -617,19 +625,78 @@ export function createAdminRouter(ctx: AppContext): Router {
     res.json({ articles });
   });
 
-  const loadArticleWithAuthor = async (id: string) => {
-    const a = await ctx.db.one<{ id: string; slug: string; title: string; status: string; author_email: string; author_name: string }>(
-      `SELECT a.id, a.slug, a.title, a.status, u.email AS author_email, u.name AS author_name
+  const loadArticleWithAuthor = async (id: string, req?: AuthedRequest) => {
+    const a = await ctx.db.one<{ id: string; slug: string; title: string; status: string; author_id: string; author_email: string; author_name: string }>(
+      `SELECT a.id, a.slug, a.title, a.status, a.author_id, u.email AS author_email, u.name AS author_name
        FROM articles a JOIN users u ON u.id = a.author_id WHERE a.id = $1`,
       [id]
     );
     if (!a) throw new HttpError(404, 'Article not found.');
+    // An editor who also writes never reviews, edits or decides on their own story; another editor does.
+    if (req && a.author_id === req.authUser!.id && !hasPermission(req, 'admin')) {
+      throw new HttpError(403, 'This is your own story. Another editor needs to review it.');
+    }
     return a;
   };
 
+  /** The text an editor can change, with an older story's separate opening put back in front. */
+  router.get('/admin/articles/:id/content', async (req: AuthedRequest, res) => {
+    const a = await loadArticleWithAuthor(String(req.params.id), req);
+    const row = (await ctx.db.one<{ title: string; subtitle: string; summary: string; preview_content: string; full_content: string; category: ArticleCategory }>(
+      'SELECT title, subtitle, summary, preview_content, full_content, category FROM articles WHERE id = $1',
+      [a.id]
+    ))!;
+    const story: EditableStory = { title: row.title, subtitle: row.subtitle, summary: row.summary, fullContent: wholeStory(row.preview_content, row.full_content), category: row.category };
+    res.json({ story });
+  });
+
+  /**
+   * Editors' changes to a submission (or a live story): headline, subtitle, summary, text and
+   * section. The free first paragraph follows the text. Every change is in the audit log.
+   */
+  router.patch('/admin/articles/:id/content', async (req: AuthedRequest, res) => {
+    const body = parse(
+      z.object({
+        title: z.string().trim().min(1, 'The story needs a headline.'),
+        subtitle: z.string().trim().default(''),
+        summary: z.string().trim().max(5000).default(''),
+        fullContent: z.string().trim().min(1, 'The story needs its text.').max(200_000),
+        category: z.enum(ARTICLE_CATEGORIES as [ArticleCategory, ...ArticleCategory[]]),
+        note: z.string().trim().max(500).default(''),
+      }),
+      req.body
+    );
+    const a = await loadArticleWithAuthor(String(req.params.id), req);
+    if (!['pending_review', 'in_review', 'approved', 'rejected', 'published'].includes(a.status)) {
+      throw new HttpError(409, `This story is ${a.status.replace('_', ' ')} and cannot be edited here.`);
+    }
+    const before = (await ctx.db.one<{ title: string; subtitle: string; summary: string; preview_content: string; full_content: string; category: string }>(
+      'SELECT title, subtitle, summary, preview_content, full_content, category FROM articles WHERE id = $1',
+      [a.id]
+    ))!;
+    const changed = [
+      before.title !== body.title && 'headline',
+      before.subtitle !== body.subtitle && 'subtitle',
+      before.summary !== body.summary && 'summary',
+      wholeStory(before.preview_content, before.full_content) !== body.fullContent && 'story text',
+      before.category !== body.category && 'section',
+    ].filter(Boolean) as string[];
+    if (!changed.length) {
+      res.json({ ok: true, changed });
+      return;
+    }
+    await ctx.db.query(
+      `UPDATE articles SET title = $1, subtitle = $2, summary = $3, full_content = $4, preview_content = $5, category = $6,
+         read_time_minutes = $7, updated_at = now() WHERE id = $8`,
+      [body.title, body.subtitle, body.summary, body.fullContent, freeOpening(body.fullContent), body.category, estimateReadTimeMinutes(body.fullContent), a.id]
+    );
+    await log(req, 'article.edit', 'article', a.id, { title: body.title, changed, note: body.note || undefined });
+    res.json({ ok: true, changed });
+  });
+
   /** Submitted → Under review: an editor has picked the story up. The writer sees the change in the studio. */
   router.post('/admin/articles/:id/start-review', async (req: AuthedRequest, res) => {
-    const a = await loadArticleWithAuthor(String(req.params.id));
+    const a = await loadArticleWithAuthor(String(req.params.id), req);
     if (a.status !== 'pending_review') throw new HttpError(409, 'Only submitted stories can be picked up for review.');
     await ctx.db.query("UPDATE articles SET status = 'in_review', reviewed_by = $1, updated_at = now() WHERE id = $2", [req.authUser!.id, a.id]);
     await log(req, 'article.start_review', 'article', a.id, { title: a.title });
@@ -639,7 +706,7 @@ export function createAdminRouter(ctx: AppContext): Router {
   /** Approve and publish now (the default), or approve and leave publishing for later. */
   router.post('/admin/articles/:id/approve', async (req: AuthedRequest, res) => {
     const { publish } = parse(z.object({ publish: z.boolean().default(true) }), req.body ?? {});
-    const a = await loadArticleWithAuthor(String(req.params.id));
+    const a = await loadArticleWithAuthor(String(req.params.id), req);
     if (!['pending_review', 'in_review', 'approved', 'rejected'].includes(a.status)) throw new HttpError(409, `This article is ${a.status.replace('_', ' ')}.`);
     if (!publish) {
       if (a.status === 'approved') throw new HttpError(409, 'This story is already approved.');
@@ -677,7 +744,7 @@ export function createAdminRouter(ctx: AppContext): Router {
   /** Revision required: back to the writer with a note. They can edit and resubmit. */
   router.post('/admin/articles/:id/reject', async (req: AuthedRequest, res) => {
     const { note } = parse(z.object({ note: z.string().trim().min(5, 'Tell the author what to change.').max(1000) }), req.body);
-    const a = await loadArticleWithAuthor(String(req.params.id));
+    const a = await loadArticleWithAuthor(String(req.params.id), req);
     if (!['pending_review', 'in_review', 'approved'].includes(a.status)) throw new HttpError(409, 'Only stories with the editors can be sent back.');
     await ctx.db.query(
       "UPDATE articles SET status = 'rejected', review_note = $1, reviewed_at = now(), reviewed_by = $2, updated_at = now() WHERE id = $3",
@@ -697,7 +764,7 @@ export function createAdminRouter(ctx: AppContext): Router {
   /** Rejected: the editors will not publish it. Final, but the writer can appeal. */
   router.post('/admin/articles/:id/decline', async (req: AuthedRequest, res) => {
     const { note } = parse(z.object({ note: z.string().trim().min(5, 'Tell the author why.').max(1000) }), req.body);
-    const a = await loadArticleWithAuthor(String(req.params.id));
+    const a = await loadArticleWithAuthor(String(req.params.id), req);
     if (!['pending_review', 'in_review', 'approved', 'rejected'].includes(a.status)) throw new HttpError(409, 'Only stories with the editors can be rejected.');
     await ctx.db.query(
       "UPDATE articles SET status = 'declined', review_note = $1, reviewed_at = now(), reviewed_by = $2, updated_at = now() WHERE id = $3",
@@ -980,9 +1047,9 @@ function registerAdminQueues(router: Router, ctx: AppContext, log: LogFn) {
          (SELECT COALESCE(SUM(amount_kobo), 0)::bigint FROM payment_transactions WHERE status = 'verified' AND verified_at BETWEEN $1 AND $2) AS payments,
          (SELECT count(*)::int FROM payment_transactions WHERE status = 'verified' AND verified_at BETWEEN $1 AND $2) AS payments_count,
          (SELECT count(*)::int FROM article_unlocks WHERE status = 'unlocked' AND unlocked_at BETWEEN $1 AND $2) AS unlocks,
-         (SELECT COALESCE(SUM(gross_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND created_at BETWEEN $1 AND $2) AS gross,
+         (SELECT COALESCE(SUM(gross_kobo - promo_funded_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND created_at BETWEEN $1 AND $2) AS gross,
          (SELECT COALESCE(SUM(creator_share_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND created_at BETWEEN $1 AND $2) AS creator,
-         (SELECT COALESCE(SUM(platform_share_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND created_at BETWEEN $1 AND $2) AS platform,
+         (SELECT COALESCE(SUM(platform_share_kobo - promo_funded_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND created_at BETWEEN $1 AND $2) AS platform,
          (SELECT COALESCE(SUM(amount_kobo), 0)::bigint FROM creator_withdrawals WHERE status = 'paid' AND processed_at BETWEEN $1 AND $2) AS paid_out,
          (SELECT count(*)::int FROM users WHERE created_at BETWEEN $1 AND $2) AS new_users`,
       p
@@ -994,8 +1061,8 @@ function registerAdminQueues(router: Router, ctx: AppContext, log: LogFn) {
        SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
          (SELECT COALESCE(SUM(amount_kobo), 0)::bigint FROM payment_transactions WHERE status = 'verified' AND (verified_at AT TIME ZONE 'Africa/Lagos')::date = d.day) AS payments,
          (SELECT count(*)::int FROM article_unlocks WHERE status = 'unlocked' AND (unlocked_at AT TIME ZONE 'Africa/Lagos')::date = d.day) AS unlocks,
-         (SELECT COALESCE(SUM(gross_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND (created_at AT TIME ZONE 'Africa/Lagos')::date = d.day) AS gross,
-         (SELECT COALESCE(SUM(platform_share_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND (created_at AT TIME ZONE 'Africa/Lagos')::date = d.day) AS platform
+         (SELECT COALESCE(SUM(gross_kobo - promo_funded_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND (created_at AT TIME ZONE 'Africa/Lagos')::date = d.day) AS gross,
+         (SELECT COALESCE(SUM(platform_share_kobo - promo_funded_kobo), 0)::bigint FROM creator_earnings WHERE status = 'available' AND (created_at AT TIME ZONE 'Africa/Lagos')::date = d.day) AS platform
        FROM days d ORDER BY d.day`,
       p
     );

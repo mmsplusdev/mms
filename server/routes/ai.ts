@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { countryName } from '../../src/lib/businessValidation.ts';
-import type { AdCopyResult, AiAdminData, AiAssistResult, AiEditorReview, BusinessBlurbResult } from '../../src/types/mms.ts';
+import type { AdCopyResult, AiAdminData, AiAssistResult, AiCoverImage, AiEditorReview, BusinessBlurbResult } from '../../src/types/mms.ts';
 import { AD_FORMATS, AD_OBJECTIVES, AI_ASSIST_ACTIONS, ARTICLE_CATEGORIES } from '../../src/types/mms.ts';
 import { type AuthedRequest, requireAuth } from '../auth.ts';
 import type { AppContext } from '../context.ts';
@@ -22,6 +22,7 @@ import {
   toProviderDto,
 } from '../services/ai.ts';
 import { accountFor } from '../services/campaigns.ts';
+import { COVER_IMAGES_PER_DAY, SITE_COVER_IMAGES_PER_DAY, coverImagesToday, createCoverImage } from '../services/coverImage.ts';
 import { audit, rateLimit } from '../services/guards.ts';
 import { aiUsedToday, assistDailyLimit, premiumPlan, reconcilePremiumPayments } from '../services/premium.ts';
 import { adminAreaGuard } from '../services/roles.ts';
@@ -49,11 +50,12 @@ export function createAiRouter(ctx: AppContext): Router {
   router.get('/admin/ai', async (_req, res) => {
     const settings = await getSettings(ctx.db);
     const providers = await ctx.db.query<AiProviderRow>('SELECT * FROM ai_providers ORDER BY is_active DESC, created_at');
-    const totals = await ctx.db.one<{ total: number; ok: number; reviews: number; assists: number; ad_assists: number; assessments: number; input: number | string; output: number | string; today: number }>(
+    const totals = await ctx.db.one<{ total: number; ok: number; reviews: number; assists: number; ad_assists: number; covers: number; assessments: number; input: number | string; output: number | string; today: number }>(
       `SELECT count(*)::int AS total, count(*) FILTER (WHERE ok)::int AS ok,
          count(*) FILTER (WHERE feature = 'editor_review')::int AS reviews,
          count(*) FILTER (WHERE feature = 'editor_assist')::int AS assists,
          count(*) FILTER (WHERE feature = 'ad_assist')::int AS ad_assists,
+         count(*) FILTER (WHERE feature = 'cover_image' AND ok)::int AS covers,
          count(*) FILTER (WHERE feature = 'editorial_assessment')::int AS assessments,
          COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output,
          count(*) FILTER (WHERE created_at > date_trunc('day', now()))::int AS today
@@ -80,7 +82,7 @@ export function createAiRouter(ctx: AppContext): Router {
       plan: premiumPlan(settings),
       aiDailyLimit: settings.aiDailyLimit,
       usage: {
-        last30: { total: t.total, ok: t.ok, failed: t.total - t.ok, editorReviews: t.reviews, assists: t.assists, adAssists: t.ad_assists, assessments: t.assessments, inputTokens: Number(t.input), outputTokens: Number(t.output) },
+        last30: { total: t.total, ok: t.ok, failed: t.total - t.ok, editorReviews: t.reviews, assists: t.assists, adAssists: t.ad_assists, coverImages: t.covers, assessments: t.assessments, inputTokens: Number(t.input), outputTokens: Number(t.output) },
         today: t.today,
       },
       recent: recent.map((r) => ({
@@ -331,6 +333,33 @@ export function createAiRouter(ctx: AppContext): Router {
     const out = await editorAssist(ctx, user.id, body.action, body, passage, body.articleId ?? null);
     const result: AiAssistResult = { action: body.action, ...out, remainingToday: Math.max(0, allowance - used - 1) };
     res.json({ assist: result });
+  });
+
+  /**
+   * "Create with AI": a cover illustration drawn from the headline, or from what the writer
+   * describes. Premium only; a few a day for each writer, and a cap for the whole site.
+   */
+  router.post('/creator/ai/cover-image', requireAuth, async (req: AuthedRequest, res) => {
+    const user = await premiumWriter(req, 'AI pictures');
+    const body = parse(
+      z.object({
+        articleId: z.string().max(80).nullish(),
+        title: z.string().trim().default('').transform((t) => t.slice(0, 300)),
+        subtitle: z.string().trim().default('').transform((t) => t.slice(0, 400)),
+        category: z.string().trim().max(80).default(''),
+        brief: z.string().trim().max(300, 'Describe the picture in 300 characters or fewer.').default(''),
+      }),
+      req.body
+    );
+    if (!body.title && wordsIn(body.brief) < 3) throw new HttpError(400, 'Add your headline first, or describe the picture you want.');
+    await ownStory(body.articleId, user.id);
+    const used = await aiUsedToday(ctx.db, user.id, 'cover_image');
+    if (used >= COVER_IMAGES_PER_DAY) throw new HttpError(429, `You have made today’s ${COVER_IMAGES_PER_DAY} AI pictures. They reset at midnight; you can still upload your own.`);
+    if ((await coverImagesToday(ctx)) >= SITE_COVER_IMAGES_PER_DAY) throw new HttpError(429, 'AI pictures have reached today’s limit for the whole site. Please try again tomorrow, or upload your own.');
+    await rateLimit(ctx.db, `ai-cover:${user.id}`, 4, 10 * 60);
+    const image = await createCoverImage(ctx, user.id, body, body.articleId ?? null);
+    const result: AiCoverImage = { ...image, remainingToday: Math.max(0, COVER_IMAGES_PER_DAY - used - 1) };
+    res.status(201).json({ image: result });
   });
 
   // ------------------------------------------------------------ AI for advertisers

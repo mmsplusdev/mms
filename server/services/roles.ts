@@ -7,7 +7,8 @@ export { permissionsFor } from '../permissions.ts';
 /**
  * Role-based access. Every account has one primary role (reader, creator,
  * publisher or admin, the super admin) and may also hold staff or business roles:
- * editor (moderation), finance and advertiser. Actions check permissions, never names.
+ * editor (stories: the editorial desk and content moderation), finance (money and support) and
+ * advertiser. Advertising decisions are for super admins. Actions check permissions, never names.
  */
 export const STAFF_ROLES: StaffRole[] = ['editor', 'finance', 'advertiser'];
 
@@ -30,11 +31,10 @@ export function requirePermission(...perms: Permission[]) {
 const ADMIN_AREAS: Array<[RegExp, Permission[]]> = [
   [/^\/admin\/overview$/, ['moderation', 'finance', 'support']],
   [/^\/admin\/(articles|comments|content-reports|appeals|media)(\/|$)/, ['moderation']],
-  // Finance reads campaigns and business accounts for billing; decisions there still need moderation.
-  [/^\/admin\/(campaigns|advertisers)(\/|$)/, ['moderation', 'finance']],
+  // Finance reads campaigns and business accounts for billing; decisions there are for super admins.
+  [/^\/admin\/(campaigns|advertisers)(\/|$)/, ['finance']],
   [/^\/admin\/(withdrawals|refund-requests|refunds|reports|exports|payments|ad-accounts|fraud-alerts|campaign-ledger|ad-transactions|ad-refund-requests)(\/|$)/, ['finance']],
-  [/^\/admin\/ad-categories(\/|$)/, ['moderation']],
-  [/^\/admin\/ad-analytics(\/|$)/, ['moderation', 'finance']],
+  [/^\/admin\/ad-analytics(\/|$)/, ['finance']],
   // Finance sees members and revenue; granting or ending Premium is for super admins (checked on the route).
   [/^\/admin\/premium(\/|$)/, ['finance']],
   [/^\/admin\/support(\/|$)/, ['support']],

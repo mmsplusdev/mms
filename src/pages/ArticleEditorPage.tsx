@@ -6,6 +6,9 @@ import { ArrowDown, ArrowUp, Check, CheckCircle2, ChevronLeft, Circle, ExternalL
 import { CoverArt } from '../components/art/CoverArt.tsx';
 import { CategoryLabel } from '../components/ArticleCard.tsx';
 import { ImageUploadButton } from '../components/ImageUpload.tsx';
+import { AiCoverButton } from '../components/AiCoverButton.tsx';
+import { AiCoverLabel } from '../components/ArticleCard.tsx';
+import { isAiCover } from '../lib/aiCover.ts';
 import { MarkdownEditor } from '../components/MarkdownEditor.tsx';
 import { formatBytes, formatDuration, MediaUploadButton } from '../components/MediaUpload.tsx';
 import { Alert, Badge, Button, buttonClass, Card, errorMessage, Field, Input, Page, Select, Skeleton, statusTone, Textarea } from '../components/ui.tsx';
@@ -16,8 +19,8 @@ import { api, type ArticleInput } from '../lib/api.ts';
 import { ARTICLE_STATUS_LABEL, date, naira } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
 import { useToast } from '../components/Toast.tsx';
-import { countWords } from '../lib/text.ts';
-import { estimateReadTimeMinutes } from '../lib/walletEngine.ts';
+import { countWords, freeOpening, stripMarkdown, wholeStory } from '../lib/text.ts';
+import { CREATOR_REVENUE_SHARE, CREATOR_SHARE_PCT, estimateReadTimeMinutes } from '../lib/walletEngine.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import {
   ARTICLE_CATEGORIES,
@@ -92,8 +95,9 @@ export function ArticleEditorPage() {
           subtitle: article.subtitle,
           category: article.category,
           readTimeMinutes: article.readTimeMinutes,
-          previewContent: article.previewContent,
-          fullContent: article.fullContent,
+          // One story text: an older story's separate preview is put back in front when it was not part of it.
+          previewContent: '',
+          fullContent: wholeStory(article.previewContent, article.fullContent),
           coverImageUrl: article.coverImageUrl,
           contentType: article.contentType,
           accessType: article.accessType,
@@ -344,17 +348,17 @@ export function ArticleEditorPage() {
 
             <FormSection n={4} title="Your story" note="Upload your Word manuscript, or write and edit it here.">
               <WordImport
-                hasText={Boolean(form.fullContent.trim() || form.previewContent.trim())}
+                hasText={Boolean(form.fullContent.trim())}
                 disabled={locked}
                 onImported={(doc) => {
                   setForm((f) => ({
                     ...f,
                     title: f.title || doc.title,
-                    previewContent: doc.preview,
-                    fullContent: doc.body,
+                    previewContent: '',
+                    fullContent: wholeStory(doc.preview, doc.body),
                     readTimeMinutes: estimateReadTimeMinutes(`${doc.preview}\n${doc.body}`),
                   }));
-                  toast(`Imported ${doc.fileName}: ${doc.words.toLocaleString('en-NG')} words. Check the free preview and the full story below.${doc.droppedImages ? ' Pictures in the file were not imported; add them as the cover or in a photo story.' : ''}`);
+                  toast(`Imported ${doc.fileName}: ${doc.words.toLocaleString('en-NG')} words. Check the story below: its first paragraph is free for everyone.${doc.droppedImages ? ' Pictures in the file were not imported; add them as the cover or in a photo story.' : ''}`);
                 }}
                 onError={(message) => toast(message, 'error')}
               />
@@ -392,42 +396,35 @@ export function ArticleEditorPage() {
             <AiSuggest assist={assist} action="subtitle" onUse={(t) => set('subtitle', t)} className="mt-1" />
 
             <div className="mt-8 pt-7 border-t border-line">
-              <Field label="Free preview" hint="Everyone can read this part, so make it count.">
+              <Field
+                label={form.contentType === 'article' ? 'Your story' : 'Story text'}
+                hint={isFree ? 'Free to read for everyone.' : 'Everyone can read your first paragraph free; readers unlock the rest.'}
+              >
                 {(fid) => (
                   <MarkdownEditor
                     id={fid}
-                    value={form.previewContent}
-                    onChange={(v) => set('previewContent', v)}
-                    rows={6}
-                    allowImages={false}
+                    value={form.fullContent}
+                    onChange={(v) => set('fullContent', v)}
+                    rows={form.contentType === 'article' ? 20 : 10}
                     ai={assist}
-                    placeholder="Open with the news, the number or the question your story answers."
+                    placeholder="Write your story. Open with the news, the number or the question it answers: the first paragraph is free for everyone."
                   />
                 )}
               </Field>
             </div>
 
-            <div className="my-8 flex items-center gap-3" aria-hidden="true">
-              <span className={`flex-1 border-t-2 border-dashed ${isFree ? 'border-positive/40' : 'border-brass/50'}`} />
-              {isFree ? (
+            {isFree ? (
+              <div className="mt-6 flex items-center gap-3" aria-hidden="true">
+                <span className="flex-1 border-t-2 border-dashed border-positive/40" />
                 <span className="inline-flex items-center gap-2 rounded-full border border-positive/40 bg-positive-soft px-3 py-1 text-xs font-medium text-positive">
                   <Unlock className="w-3.5 h-3.5" />
                   Free story: everyone reads the whole thing
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-2 rounded-full border border-brass/50 bg-brass-soft px-3 py-1 text-xs font-medium text-brass-ink">
-                  <Lock className="w-3.5 h-3.5" />
-                  Readers unlock below this line{cost ? ` for ${cost} credits` : ''}
-                </span>
-              )}
-              <span className={`flex-1 border-t-2 border-dashed ${isFree ? 'border-positive/40' : 'border-brass/50'}`} />
-            </div>
-
-            <Field label={form.contentType === 'article' ? 'Full story' : 'Story text'} hint={isFree ? 'Free to read for everyone.' : 'Only readers who unlock the story see this.'}>
-              {(fid) => (
-                <MarkdownEditor id={fid} value={form.fullContent} onChange={(v) => set('fullContent', v)} rows={form.contentType === 'article' ? 20 : 10} ai={assist} placeholder="The rest of your story." />
-              )}
-            </Field>
+                <span className="flex-1 border-t-2 border-dashed border-positive/40" />
+              </div>
+            ) : (
+              <FreeOpening text={freeOpening(form.fullContent)} cost={cost} />
+            )}
 
             {form.contentType === 'photo' && <GalleryEditor gallery={form.gallery} onChange={(g) => set('gallery', g)} locked={isFree ? null : 'Locked readers see the first photo only.'} />}
             {form.contentType === 'video' && (
@@ -502,7 +499,7 @@ export function ArticleEditorPage() {
                   { label: 'Summary of 100–200 words', done: summaryWords >= 100 && summaryWords <= 200 },
                   { label: 'Story format chosen', done: Boolean(form.storyFormat) },
                   ...(needsChapter ? [{ label: 'Chapter number', done: Boolean(form.chapterNumber) }] : []),
-                  { label: 'Story title and text', done: Boolean(form.title.trim() && form.previewContent.trim() && form.fullContent.trim()) },
+                  { label: 'Story title and text', done: Boolean(form.title.trim() && form.fullContent.trim()) },
                   { label: 'All five declarations ticked', done: SUBMISSION_DECLARATIONS.every((d) => form.declarations.includes(d.id)) },
                 ]}
               />
@@ -576,7 +573,7 @@ export function ArticleEditorPage() {
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-ink-3 leading-relaxed">
-                  {isFree ? 'Free stories build your audience. They do not earn from unlocks.' : 'Readers pay credits to unlock. You earn 80% of each unlock.'}
+                  {isFree ? 'Free stories build your audience. They do not earn from unlocks.' : `Readers pay credits to unlock. You earn ${CREATOR_SHARE_PCT}% of each unlock.`}
                   {existing?.hasUnlocks && ' Readers have unlocked this story, so its format and access are fixed.'}
                 </p>
                 {existing?.priceCredits != null && !isFree && <p className="mt-2 text-xs text-ink-3">An editor set this story's price to {existing.priceCredits} credits.</p>}
@@ -608,13 +605,22 @@ export function ArticleEditorPage() {
                   <div className="space-y-2.5">
                     <div className="overflow-hidden rounded-md ring-1 ring-line">
                       {form.coverImageUrl ? (
-                        <img src={form.coverImageUrl} alt="" className="w-full aspect-[16/10] object-cover" />
+                        <figure className="relative">
+                          <img src={form.coverImageUrl} alt="" className="w-full aspect-[16/10] object-cover" />
+                          {isAiCover(form.coverImageUrl) && <AiCoverLabel className="absolute left-2 bottom-2" />}
+                        </figure>
                       ) : (
                         <CoverArt seed={existing?.id ?? form.title ?? 'new'} category={form.category} className="w-full aspect-[16/10] block" />
                       )}
                     </div>
                     <Input id={fid} value={form.coverImageUrl ?? ''} onChange={(e) => set('coverImageUrl', e.target.value || null)} placeholder="Paste an image link: https://…" />
-                    <ImageUploadButton kind="article" label="Upload cover" onUploaded={(url) => set('coverImageUrl', url)} />
+                    <div className="flex flex-wrap items-start gap-2">
+                      <ImageUploadButton kind="article" label="Upload cover" onUploaded={(url) => set('coverImageUrl', url)} />
+                      <AiCoverButton
+                        story={{ articleId: existing?.id ?? null, title: form.title, subtitle: form.subtitle, category: form.category }}
+                        onCreated={(url) => set('coverImageUrl', url)}
+                      />
+                    </div>
                   </div>
                 )}
               </Field>
@@ -624,9 +630,9 @@ export function ArticleEditorPage() {
               <div className="rounded-xl bg-midnight text-paper p-5 grain relative overflow-hidden">
                 <div className="relative">
                   <div className="eyebrow text-gold">Each unlock earns you</div>
-                  <div className="mt-2 text-[30px] leading-none font-semibold tracking-tight">{naira(cost * creditValue * 0.8)}</div>
+                  <div className="mt-2 text-[30px] leading-none font-semibold tracking-tight">{naira(cost * creditValue * CREATOR_REVENUE_SHARE)}</div>
                   <p className="mt-2.5 text-xs leading-relaxed text-mist">
-                    80% of {cost} credits at {naira(creditValue)} a credit. An editor reviews new stories before they go live; edits to live stories publish straight away.
+                    {CREATOR_SHARE_PCT}% of {cost} credits at {naira(creditValue)} a credit. An editor reviews new stories before they go live; edits to live stories publish straight away.
                   </p>
                 </div>
               </div>
@@ -635,6 +641,30 @@ export function ArticleEditorPage() {
         </div>
       </Page>
     </>
+  );
+}
+
+/** What every reader sees before paying: the story's first paragraph, then the lock. */
+function FreeOpening({ text, cost }: { text: string; cost: number | null | undefined }) {
+  return (
+    <div className="mt-6 rounded-lg border border-line bg-surface-2/50 px-4 py-4">
+      <div className="flex items-center gap-2 text-xs font-medium text-positive">
+        <Unlock className="w-3.5 h-3.5" /> Free for everyone
+      </div>
+      {text ? (
+        <div className="mt-2 text-[14.5px] leading-relaxed text-ink-2 line-clamp-6">{stripMarkdown(text, 1200)}</div>
+      ) : (
+        <p className="mt-2 text-[14px] text-ink-3">Your first paragraph will show here. It is what every reader sees before paying.</p>
+      )}
+      <div className="mt-4 flex items-center gap-3" aria-hidden="true">
+        <span className="flex-1 border-t-2 border-dashed border-brass/50" />
+        <span className="inline-flex items-center gap-2 rounded-full border border-brass/50 bg-brass-soft px-3 py-1 text-xs font-medium text-brass-ink">
+          <Lock className="w-3.5 h-3.5" />
+          Readers unlock the rest{cost ? ` for ${cost} credits` : ''}
+        </span>
+        <span className="flex-1 border-t-2 border-dashed border-brass/50" />
+      </div>
+    </div>
   );
 }
 

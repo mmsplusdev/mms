@@ -100,13 +100,14 @@ export function generateReferralCode(name: string, seed: string): string {
 
 const EMAIL_TOKEN_TTL = { verify_email: 48 * 60 * 60 * 1000, reset_password: 60 * 60 * 1000 };
 
-export async function issueEmailToken(q: Queryable, userId: string, purpose: 'verify_email' | 'reset_password'): Promise<string> {
+/** A one-time link token. ttlMs overrides the usual lifetime, as for a new editor's welcome link. */
+export async function issueEmailToken(q: Queryable, userId: string, purpose: 'verify_email' | 'reset_password', ttlMs?: number): Promise<string> {
   const token = randomToken();
   // Older unused tokens for the same purpose stop working.
   await q.query('UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL', [userId, purpose]);
   await q.query(
     'INSERT INTO email_tokens (id, user_id, purpose, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)',
-    [makeId('tok'), userId, purpose, sha256(token), new Date(Date.now() + EMAIL_TOKEN_TTL[purpose]).toISOString()]
+    [makeId('tok'), userId, purpose, sha256(token), new Date(Date.now() + (ttlMs ?? EMAIL_TOKEN_TTL[purpose])).toISOString()]
   );
   return token;
 }

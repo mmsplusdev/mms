@@ -15,6 +15,7 @@ import { ARTICLE_STATUS_LABEL, date, naira, timeAgo } from '../lib/format.ts';
 import { useSession } from '../lib/session.tsx';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import type { ArticleComment, ArticleDetail, ArticleSummary } from '../types/mms.ts';
+import { CREATOR_REVENUE_SHARE } from '../lib/walletEngine.ts';
 
 export function ArticlePage() {
   const { slug = '' } = useParams();
@@ -221,8 +222,8 @@ export function ArticlePage() {
 
         {media ?? (
           <figure className="max-w-[1080px] mx-auto px-5 sm:px-8 mt-10">
-            <div className="overflow-hidden rounded-xl ring-1 ring-line bg-surface-2">
-              <StoryCover article={article} className="w-full aspect-[16/9] sm:aspect-[21/9]" />
+            <div className="relative overflow-hidden rounded-xl ring-1 ring-line bg-surface-2">
+              <StoryCover article={article} labelAi className="w-full aspect-[16/9] sm:aspect-[21/9]" />
             </div>
           </figure>
         )}
@@ -313,7 +314,7 @@ export function ArticlePage() {
 
                     <ul className="mt-7 grid gap-2 text-[13.5px] text-ink-2">
                       <li className="flex gap-2.5">
-                        <Check className="w-4 h-4 mt-0.5 text-positive shrink-0" strokeWidth={2.5} /> {naira(article.nairaEquivalent * 0.8)} of this goes to {article.authorName}
+                        <Check className="w-4 h-4 mt-0.5 text-positive shrink-0" strokeWidth={2.5} /> {naira(article.nairaEquivalent * CREATOR_REVENUE_SHARE)} of this goes to {article.authorName}
                       </li>
                       <li className="flex gap-2.5">
                         <Check className="w-4 h-4 mt-0.5 text-positive shrink-0" strokeWidth={2.5} /> Read on any device, as often as you like

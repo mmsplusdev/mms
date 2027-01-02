@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { freeOpening, wholeStory } from '../../src/lib/text.ts';
 import { formatShortDate, getNextThursdayDate, isLagosThursday, nairaToKobo, slugify } from '../../src/lib/walletEngine.ts';
 import type { ArticleCategory, CreatorDashboardData, EditableArticle } from '../../src/types/mms.ts';
 import { ARTICLE_CATEGORIES, IN_EDITORIAL_REVIEW, SUBMISSION_DECLARATIONS, type SubmissionDeclaration } from '../../src/types/mms.ts';
@@ -78,6 +79,16 @@ const articleBody = z.object({
 });
 type ArticleBody = z.infer<typeof articleBody>;
 
+/**
+ * One story text. The free part is its first paragraph, stored as the preview for cards and
+ * search. A separate preview sent by an older editor is kept: put in front of the story when the
+ * story does not already begin with it.
+ */
+function storyText(body: ArticleBody): ArticleBody {
+  const fullContent = wholeStory(body.previewContent, body.fullContent);
+  return { ...body, fullContent, previewContent: freeOpening(fullContent) };
+}
+
 export function createCreatorRouter(ctx: AppContext): Router {
   const router = Router();
 
@@ -97,8 +108,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
     }
     if (body.action !== 'submit') return;
     if (!body.title) throw new HttpError(400, 'Add a headline before you submit.');
-    if (!body.previewContent) throw new HttpError(400, 'Write the free preview before you submit: the part every reader can see.');
-    if (!body.fullContent) throw new HttpError(400, 'Add the full story before you submit.');
+    if (!body.fullContent) throw new HttpError(400, 'Write your story before you submit.');
     if (body.gallery.some((g) => !g.alt)) throw new HttpError(400, 'Every photo needs alt text describing it for readers who cannot see it.');
     if (body.contentType === 'photo' && body.gallery.length === 0) throw new HttpError(400, 'Add at least one photo to a photo story.');
     if (body.contentType === 'video' && !body.video) throw new HttpError(400, 'Add the video: upload a file or paste a YouTube or Vimeo link.');
@@ -140,7 +150,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
   /** Stores the automated quality check for the editors. It never stops a submission. */
   const checkQuality = async (articleId: string, body: ArticleBody) => {
     try {
-      const result = await runQualityCheck(ctx.db, { articleId, ...body });
+      const result = await runQualityCheck(ctx.db, { articleId, ...body, previewContent: '' });
       await ctx.db.query('UPDATE articles SET quality_check = $1::jsonb WHERE id = $2', [JSON.stringify(result), articleId]);
     } catch (err) {
       console.error('Quality check failed', err);
@@ -405,7 +415,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
 
   router.post('/creator/articles', publishers, async (req: AuthedRequest, res) => {
     const user = req.authUser!;
-    const body = parse(articleBody, req.body);
+    const body = storyText(parse(articleBody, req.body));
     if (body.action === 'submit' && !user.emailVerified) {
       throw new HttpError(403, 'Please verify your email address before submitting stories.', { emailUnverified: true });
     }
@@ -438,7 +448,7 @@ export function createCreatorRouter(ctx: AppContext): Router {
   router.put('/creator/articles/:id', publishers, async (req: AuthedRequest, res) => {
     const user = req.authUser!;
     const existing = await loadOwnArticle(req);
-    const body = parse(articleBody, req.body);
+    const body = storyText(parse(articleBody, req.body));
     if (existing.status === 'archived') throw new HttpError(409, 'Restore this article before editing it.');
     if (existing.status === 'taken_down') throw new HttpError(409, 'This story was taken down. You can appeal the decision from your studio.');
     if (existing.status === 'declined') throw new HttpError(409, 'The editors did not accept this story. You can appeal the decision from your studio.');

@@ -162,7 +162,8 @@ export function AdvertisersTab({ onChange }: { onChange: () => void }) {
 
 function AdvertiserDialog({ id, onClose, onDecided }: { id: string | null; onClose: () => void; onDecided: () => Promise<void> }) {
   const { user } = useSession();
-  const canDecide = Boolean(user?.permissions.includes('admin') || user?.permissions.includes('moderation'));
+  // Verifying, rejecting and suspending businesses is for super admins; finance can look.
+  const canDecide = Boolean(user?.permissions.includes('admin'));
   const [data, setData] = useState<{ account: AdAccount; history: AdAccountEvent[]; risks: AdRiskSignal[]; campaigns: Campaign[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);

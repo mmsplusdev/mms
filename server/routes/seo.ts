@@ -1,6 +1,9 @@
 import { type Request, type Response, Router } from 'express';
+import { isAiCover } from '../../src/lib/aiCover.ts';
 import type { AppContext } from '../context.ts';
+import { HttpError } from '../http.ts';
 import { bylineOf } from '../services/profile.ts';
+import { renderShareCard } from '../services/shareImage.ts';
 
 /**
  * Server-rendered <head> tags for shareable pages (articles and author profiles),
@@ -14,6 +17,9 @@ interface PageMeta {
   description: string;
   url: string;
   image?: string | null;
+  /** Set for pictures whose size is known, such as the story cards made here. */
+  imageSize?: { width: number; height: number };
+  imageAlt?: string;
   type?: 'website' | 'article' | 'profile';
   jsonLd?: Record<string, unknown>;
   noindex?: boolean;
@@ -42,6 +48,9 @@ export function injectMeta(template: string, meta: PageMeta): string {
     `<meta property="og:url" content="${esc(meta.url)}" />`,
     `<meta property="og:type" content="${meta.type ?? 'website'}" />`,
     meta.image ? `<meta property="og:image" content="${esc(meta.image)}" />` : '',
+    meta.image && meta.imageSize ? `<meta property="og:image:width" content="${meta.imageSize.width}" />` : '',
+    meta.image && meta.imageSize ? `<meta property="og:image:height" content="${meta.imageSize.height}" />` : '',
+    meta.image && meta.imageAlt ? `<meta property="og:image:alt" content="${esc(meta.imageAlt)}" />` : '',
     `<meta name="twitter:card" content="${meta.image ? 'summary_large_image' : 'summary'}" />`,
     `<meta name="twitter:title" content="${esc(meta.title)}" />`,
     `<meta name="twitter:description" content="${esc(meta.description)}" />`,
@@ -54,11 +63,57 @@ export function injectMeta(template: string, meta: PageMeta): string {
   return stripped.replace('</head>', `    ${tags.join('\n    ')}\n  </head>`);
 }
 
+/** The story card's address: it changes whenever the story is edited, so shared links pick up a new headline. */
+export function storyCardPath(slug: string, updatedAt: string | Date): string {
+  return `/api/og/articles/${encodeURIComponent(slug)}.png?v=${Math.floor(new Date(updatedAt).getTime() / 1000).toString(36)}`;
+}
+
+/**
+ * The share picture for a story without a cover: a branded card with its headline, made on request
+ * and then served from Vercel's cache. An outdated or made-up version is sent to the current one, so
+ * varying the address cannot make the server draw the card over and over.
+ */
+export function createShareImageRouter(ctx: AppContext): Router {
+  const router = Router();
+  const recent = new Map<string, Buffer>();
+  router.get('/og/articles/:file', async (req, res) => {
+    const m = /^([\w-]{1,220})\.png$/.exec(String(req.params.file));
+    if (!m) throw new HttpError(404, 'Not found.');
+    const a = await ctx.db.one<{ slug: string; title: string; subtitle: string; category: string; author_name: string; content_type: string; updated_at: string }>(
+      "SELECT slug, title, subtitle, category, author_name, content_type, updated_at FROM articles WHERE slug = $1 AND status = 'published'",
+      [m[1]]
+    );
+    if (!a) throw new HttpError(404, 'Story not found.');
+    const path = storyCardPath(a.slug, a.updated_at);
+    if (`${req.baseUrl}${req.url}` !== path) {
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60');
+      res.redirect(302, path);
+      return;
+    }
+    let png = recent.get(path);
+    if (!png) {
+      png = await renderShareCard({
+        title: a.title,
+        subtitle: a.subtitle,
+        category: a.category,
+        authorName: a.author_name,
+        photoStory: a.content_type === 'photo',
+      });
+      recent.set(path, png);
+      if (recent.size > 40) recent.delete(recent.keys().next().value!);
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=31536000, immutable');
+    res.send(png);
+  });
+  return router;
+}
+
 export function createSeoRouter(ctx: AppContext, loadTemplate: TemplateLoader): Router {
   const router = Router();
   const base = ctx.config.appUrl;
   const logo = `${base}/logo-512.png`;
-  const shareImage = `${base}/og-image.png`;
+  const shareImage = `${base}/og-image.png?v=2`;
 
   const send = async (req: Request, res: Response, meta: PageMeta, status = 200) => {
     const html = injectMeta(await loadTemplate(req.originalUrl), meta);
@@ -80,8 +135,10 @@ export function createSeoRouter(ctx: AppContext, loadTemplate: TemplateLoader): 
       published_at: string | null;
       updated_at: string;
       preview_content: string;
+      first_photo: string | null;
     }>(
-      `SELECT slug, title, subtitle, category, author_id, author_name, cover_image_url, published_at, updated_at, preview_content
+      `SELECT slug, title, subtitle, category, author_id, author_name, cover_image_url, published_at, updated_at, preview_content,
+              gallery -> 0 ->> 'url' AS first_photo
        FROM articles WHERE (slug = $1 OR id = $1) AND status = 'published'`,
       [slug]
     );
@@ -90,18 +147,22 @@ export function createSeoRouter(ctx: AppContext, loadTemplate: TemplateLoader): 
       return;
     }
     const url = `${base}/articles/${a.slug}`;
+    // The story's own cover, else its first photo (free to see anyway), else a card made from its headline.
+    const picture = a.cover_image_url || a.first_photo;
     await send(req, res, {
       title: `${a.title} — MMS PLUS`,
       description: clip(a.subtitle || a.preview_content, 200),
       url,
-      image: a.cover_image_url ?? shareImage,
+      image: picture || `${base}${storyCardPath(a.slug, a.updated_at)}`,
+      imageSize: picture ? undefined : { width: 1200, height: 630 },
+      imageAlt: isAiCover(picture) ? `${a.title} (illustration made with AI)` : a.title,
       type: 'article',
       jsonLd: {
         '@context': 'https://schema.org',
         '@type': 'NewsArticle',
         headline: a.title,
         description: clip(a.subtitle, 300),
-        image: a.cover_image_url ? [a.cover_image_url] : undefined,
+        image: [picture || `${base}${storyCardPath(a.slug, a.updated_at)}`],
         datePublished: a.published_at,
         dateModified: a.updated_at,
         articleSection: a.category,

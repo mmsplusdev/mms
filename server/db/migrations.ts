@@ -962,6 +962,24 @@ export const MIGRATIONS: Array<{ id: string; sql: string }> = [
         'transfer_out', 'transfer_in'));
     `,
   },
+  {
+    id: '013_bonus_reads_pay_writers',
+    sql: `
+      -- Writers earn on every unlock, bonus credits included. The part of a read MMS PLUS paid for
+      -- with bonus credits is recorded here, so revenue reports count only money readers paid.
+      ALTER TABLE creator_earnings ADD COLUMN promo_funded_kobo INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE creator_earnings ADD CONSTRAINT creator_earnings_promo_funded_check CHECK (promo_funded_kobo >= 0 AND promo_funded_kobo <= gross_kobo);
+    `,
+  },
+  {
+    id: '014_ai_cover_images',
+    sql: `
+      -- "Create with AI" covers are counted with the other AI tools, for daily allowances and the admin log.
+      ALTER TABLE ai_usage DROP CONSTRAINT IF EXISTS ai_usage_feature_check;
+      ALTER TABLE ai_usage ADD CONSTRAINT ai_usage_feature_check
+        CHECK (feature IN ('editor_review', 'editor_assist', 'ad_assist', 'cover_image', 'editorial_assessment', 'connection_test'));
+    `,
+  },
 ];
 
 /** Applies any migrations not yet recorded. Safe to run on every deploy. */

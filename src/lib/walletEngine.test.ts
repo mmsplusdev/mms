@@ -18,11 +18,11 @@ import {
   validateWithdrawalRequest,
 } from './walletEngine.ts';
 
-test('calculateRevenueSplit splits whole kobo 80/20 with no drift', () => {
+test('calculateRevenueSplit splits whole kobo 70/30 with no drift', () => {
   assert.deepEqual(calculateRevenueSplit(15_000), {
     grossKobo: 15_000,
-    creatorShareKobo: 12_000,
-    platformShareKobo: 3_000,
+    creatorShareKobo: 10_500,
+    platformShareKobo: 4_500,
   });
   // Odd amounts: shares still add back up to the gross.
   for (const gross of [1, 3, 7, 999, 12_345]) {
@@ -47,7 +47,7 @@ test('planCreditConsumption spends purchased credits first and values only purch
   assert.equal(plan.remainingPurchasedCredits, 0);
   assert.equal(plan.remainingPromoCredits, 15);
   assert.equal(plan.monetaryValueKobo, 10_000);
-  assert.equal(plan.revenueSplit.creatorShareKobo, 8_000);
+  assert.equal(plan.revenueSplit.creatorShareKobo, 7_000);
 
   const promoOnly = planCreditConsumption(0, 30, 15, 1000);
   assert.equal(promoOnly.monetaryValueKobo, 0);

@@ -644,6 +644,8 @@ export interface AdminOverviewData {
     totalUnlockedRevenueNaira: number;
     platformCommissionNaira: number;
     creatorEarningsNaira: number;
+    /** What MMS PLUS paid writers for reads made with bonus credits (part of creatorEarningsNaira). */
+    bonusReadsCostNaira: number;
     failedPaymentsCount: number;
     pendingPaymentsCount: number;
     totalReferrals: number;
@@ -718,6 +720,33 @@ export interface AdminArticleRow {
   /** The writer holds Premium: the AI Editor assesses their submissions for the editors. */
   authorPremium: boolean;
   aiAssessment: AiAssessment | null;
+}
+
+/** A human editor, as super admins see them under Admin → Editors. */
+export interface EditorMember {
+  id: string;
+  name: string;
+  email: string;
+  headline: string;
+  bio: string;
+  phone: string;
+  location: string;
+  avatarUrl: string | null;
+  addedAt: string;
+  addedBy: string | null;
+  /** Null until they first sign in (for a new account: until they choose a password). */
+  lastSignInAt: string | null;
+  storiesDecided: number;
+  suspended: boolean;
+}
+
+/** The parts of a submission an editor can change on the editorial desk. */
+export interface EditableStory {
+  title: string;
+  subtitle: string;
+  summary: string;
+  fullContent: string;
+  category: ArticleCategory;
 }
 
 export interface AuditLogEntry {
@@ -1326,7 +1355,7 @@ export interface AiAdminData {
   plan: PremiumPlan;
   aiDailyLimit: number;
   usage: {
-    last30: { total: number; ok: number; failed: number; editorReviews: number; assists: number; adAssists: number; assessments: number; inputTokens: number; outputTokens: number };
+    last30: { total: number; ok: number; failed: number; editorReviews: number; assists: number; adAssists: number; coverImages: number; assessments: number; inputTokens: number; outputTokens: number };
     today: number;
   };
   recent: Array<{ id: string; feature: string; userName: string | null; providerLabel: string; model: string; ok: boolean; error: string | null; durationMs: number; createdAt: string }>;
@@ -1340,6 +1369,15 @@ export interface AiAssistResult {
   action: AiAssistAction;
   options: string[];
   note: string;
+  remainingToday: number;
+}
+
+/** A cover illustration made with "Create with AI". */
+export interface AiCoverImage {
+  url: string;
+  /** Alt text that says the picture was made with AI. */
+  alt: string;
+  model: string;
   remainingToday: number;
 }
 

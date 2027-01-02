@@ -486,15 +486,19 @@ describe('business sign-up and verification', () => {
     assert.equal(acct.phone, '+2348031234567');
     assert.equal(acct.registrationNumber, 'RC 765432');
 
+    // Verifying businesses is a super admin's call; editors work on stories only.
     const editor = await as('editor@mmsplus.ng');
-    const queue = (await editor.get('/api/admin/advertisers?status=pending')).json;
+    assert.equal((await editor.get('/api/admin/advertisers?status=pending')).status, 403);
+    assert.equal((await editor.post(`/api/admin/advertisers/${accountId}/verify`)).status, 403);
+    const superAdmin = await as('admin@mmsplus.ng');
+    const queue = (await superAdmin.get('/api/admin/advertisers?status=pending')).json;
     assert.ok(queue.accounts.some((a: { id: string }) => a.id === accountId));
     assert.ok(queue.counts.pending >= 1);
-    const detail = (await editor.get(`/api/admin/advertisers/${accountId}`)).json;
+    const detail = (await superAdmin.get(`/api/admin/advertisers/${accountId}`)).json;
     assert.ok(detail.risks.some((r: { label: string }) => r.label === 'No documents uploaded'), JSON.stringify(detail.risks));
 
-    assert.equal((await editor.post(`/api/admin/advertisers/${accountId}/reject`, {})).status, 400, 'a rejection needs a reason');
-    const rejected = await editor.post(`/api/admin/advertisers/${accountId}/reject`, { reasons: ['website'], note: 'The site does not load.' });
+    assert.equal((await superAdmin.post(`/api/admin/advertisers/${accountId}/reject`, {})).status, 400, 'a rejection needs a reason');
+    const rejected = await superAdmin.post(`/api/admin/advertisers/${accountId}/reject`, { reasons: ['website'], note: 'The site does not load.' });
     assert.equal(rejected.json.status, 'rejected');
     const mail = srv.email.last('advertiser_verification')!;
     assert.equal(mail.to, 'reader@mmsplus.ng');
@@ -510,7 +514,7 @@ describe('business sign-up and verification', () => {
     assert.equal(fixed.json.account.verificationStatus, 'pending');
     assert.equal(fixed.json.account.resubmissions, 1);
 
-    assert.equal((await editor.post(`/api/admin/advertisers/${accountId}/verify`)).json.status, 'verified');
+    assert.equal((await superAdmin.post(`/api/admin/advertisers/${accountId}/verify`)).json.status, 'verified');
     const history = (await amaka.get(`/api/ads/accounts/${accountId}/history`)).json.events.map((e: { status: string }) => e.status);
     assert.deepEqual(history.slice(0, 4).reverse(), ['submitted', 'rejected', 'resubmitted', 'verified']);
 
@@ -519,31 +523,33 @@ describe('business sign-up and verification', () => {
     assert.equal(phone.json.account.verificationStatus, 'verified');
     const renamed = await amaka.patch(`/api/ads/accounts/${accountId}`, { ...business, website: 'https://www.harbourfreight.ng', businessName: 'Harbour Freight Group' });
     assert.equal(renamed.json.account.verificationStatus, 'pending');
-    await editor.post(`/api/admin/advertisers/${accountId}/verify`);
+    await superAdmin.post(`/api/admin/advertisers/${accountId}/verify`);
   });
 
   test('a suspended business cannot lift its own suspension by editing', async () => {
-    const editor = await as('editor@mmsplus.ng');
-    assert.equal((await editor.post(`/api/admin/advertisers/${accountId}/suspend`, { note: 'Suspicious payments.' })).json.status, 'suspended');
+    const superAdmin = await as('admin@mmsplus.ng');
+    assert.equal((await superAdmin.post(`/api/admin/advertisers/${accountId}/suspend`, { note: 'Suspicious payments.' })).json.status, 'suspended');
     const amaka = await as('reader@mmsplus.ng');
     const edited = await amaka.patch(`/api/ads/accounts/${accountId}`, { ...business, businessName: 'Harbour Freight Group', website: 'https://www.harbourfreight.ng' });
     assert.equal(edited.json.account.verificationStatus, 'suspended');
-    assert.equal((await editor.post(`/api/admin/advertisers/${accountId}/reinstate`)).json.status, 'verified', 'a business verified before goes straight back');
+    assert.equal((await superAdmin.post(`/api/admin/advertisers/${accountId}/reinstate`)).json.status, 'verified', 'a business verified before goes straight back');
   });
 
-  test('editors manage the categories; one in use can be renamed but not deleted', async () => {
+  test('super admins manage the categories; one in use can be renamed but not deleted', async () => {
     const editor = await as('editor@mmsplus.ng');
-    const added = await editor.post('/api/admin/ad-categories', { label: 'Port Equipment' });
+    assert.equal((await editor.post('/api/admin/ad-categories', { label: 'Port Equipment' })).status, 403, 'editors work on stories only');
+    const superAdmin = await as('admin@mmsplus.ng');
+    const added = await superAdmin.post('/api/admin/ad-categories', { label: 'Port Equipment' });
     assert.equal(added.status, 201, added.text);
-    assert.equal((await editor.post('/api/admin/ad-categories', { label: 'Port Equipment' })).status, 409);
-    assert.equal((await editor.post('/api/admin/ad-categories', { label: 'Other' })).status, 400);
-    assert.equal((await editor.delete(`/api/admin/ad-categories/${added.json.id}`)).status, 200);
+    assert.equal((await superAdmin.post('/api/admin/ad-categories', { label: 'Port Equipment' })).status, 409);
+    assert.equal((await superAdmin.post('/api/admin/ad-categories', { label: 'Other' })).status, 400);
+    assert.equal((await superAdmin.delete(`/api/admin/ad-categories/${added.json.id}`)).status, 200);
 
-    const list = (await editor.get('/api/admin/ad-categories')).json.categories;
+    const list = (await superAdmin.get('/api/admin/ad-categories')).json.categories;
     const used = list.find((c: { label: string }) => c.label === business.category);
     assert.ok(used.accounts >= 1);
-    assert.equal((await editor.delete(`/api/admin/ad-categories/${used.id}`)).status, 409);
-    await editor.patch(`/api/admin/ad-categories/${used.id}`, { label: 'Marine, blue economy and shipping' });
+    assert.equal((await superAdmin.delete(`/api/admin/ad-categories/${used.id}`)).status, 409);
+    await superAdmin.patch(`/api/admin/ad-categories/${used.id}`, { label: 'Marine, blue economy and shipping' });
     const acct = (await (await as('reader@mmsplus.ng')).get('/api/ads/accounts')).json.accounts.find((a: { id: string }) => a.id === accountId);
     assert.equal(acct.category, 'Marine, blue economy and shipping', 'businesses keep their category under its new name');
   });

@@ -6,6 +6,7 @@ import { createPostgresDb } from '../server/db/index.ts';
 import { migrate } from '../server/db/migrations.ts';
 import { ensureAdmins, parseAdminEmails } from '../server/services/admin-seed.ts';
 import { securityHeaders } from '../server/security-headers.ts';
+import { SHARE_IMAGE_ASSETS } from '../server/services/shareImage.ts';
 import { seedDemoData } from '../server/seed/demo.ts';
 
 /**
@@ -87,6 +88,9 @@ async function main() {
     logLevel: 'warning',
   });
   await fs.copyFile('dist/index.html', path.join(fnDir, 'index.html'));
+  // Fonts, logo and PNG encoder for the share cards of stories without a cover (server/services/shareImage.ts).
+  await fs.mkdir(path.join(fnDir, 'og-assets'));
+  for (const a of SHARE_IMAGE_ASSETS) await fs.copyFile(a.from, path.join(fnDir, 'og-assets', a.name));
   await fs.writeFile(
     path.join(fnDir, '.vc-config.json'),
     JSON.stringify(

@@ -22,6 +22,7 @@ import type {
   AiAssessment,
   AiAssistAction,
   AiAssistResult,
+  AiCoverImage,
   AiEditorReview,
   AiProviderDto,
   PremiumPlan,
@@ -81,6 +82,8 @@ import type {
   SubmissionDeclaration,
   WalletSummary,
   WithdrawalRecord,
+  EditableStory,
+  EditorMember,
 } from '../types/mms.ts';
 
 /**
@@ -451,6 +454,8 @@ export const api = {
   receipt: (ref: string) => get<{ receipt: Receipt }>(`/receipts/${encodeURIComponent(ref)}`),
   aiReview: (story: AiStoryInput) => post<{ review: AiEditorReview }>('/creator/ai/review', story),
   aiAssist: (action: AiAssistAction, story: AiStoryInput, passage = '') => post<{ assist: AiAssistResult }>('/creator/ai/assist', { ...story, action, passage }),
+  aiCoverImage: (story: { articleId?: string | null; title: string; subtitle: string; category: string; brief: string }) =>
+    post<{ image: AiCoverImage }>('/creator/ai/cover-image', story),
 
   // Promotion and advertising
   ads: {
@@ -513,6 +518,13 @@ export const api = {
     completePrivacy: (id: string, note: string) => post<{ ok: true }>(`/admin/privacy-requests/${id}/complete`, { note }),
     rejectPrivacy: (id: string, note: string) => post<{ ok: true }>(`/admin/privacy-requests/${id}/reject`, { note }),
     setStaffRoles: (userId: string, roles: StaffRole[]) => put<{ ok: true; roles: StaffRole[] }>(`/admin/users/${userId}/staff-roles`, { roles }),
+    editors: () => get<{ editors: EditorMember[] }>('/admin/editors'),
+    addEditor: (body: { email: string; name: string; headline: string; bio: string; phone: string; location: string; avatarUrl: string }) =>
+      post<{ editor: EditorMember; message: string }>('/admin/editors', body),
+    resendEditorInvite: (id: string) => post<{ ok: true; message: string }>(`/admin/editors/${id}/resend`),
+    removeEditor: (id: string) => del<{ ok: true }>(`/admin/editors/${id}`),
+    storyContent: (id: string) => get<{ story: EditableStory }>(`/admin/articles/${id}/content`),
+    editStory: (id: string, story: EditableStory & { note?: string }) => patch<{ ok: true; changed: string[] }>(`/admin/articles/${id}/content`, story),
     setPricing: (articleId: string, priceCredits: number | null, accessType?: AccessType) =>
       patch<{ ok: true }>(`/admin/pricing/articles/${articleId}`, { priceCredits, accessType }),
     campaigns: (kind?: CampaignKind, status?: string) => get<{ campaigns: Campaign[] }>(`/admin/campaigns${qs({ kind, status })}`),

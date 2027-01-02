@@ -19,6 +19,13 @@ export const EMAIL_CATALOG: CatalogEntry[] = [
   { id: 'password_changed', label: 'Password changed', audience: 'Everyone', when: 'After a password reset or change.', sample: { template: 'password_changed', name: NAME, when: '28 December 2026, 11:42 WAT', method: 'change' } },
   { id: 'account_status', label: 'Account suspended or restored', audience: 'Everyone', when: 'When an admin suspends or restores the account.', sample: { template: 'account_status', name: NAME, status: 'suspended' } },
   { id: 'role_changed', label: 'Account type changed', audience: 'Everyone', when: 'When an admin makes the account a creator, publisher or reader.', sample: { template: 'role_changed', name: NAME, role: 'creator' } },
+  {
+    id: 'editor_invite',
+    label: 'Editor welcome',
+    audience: 'Staff',
+    when: 'When a super admin adds a human editor. New accounts get a link to choose a password.',
+    sample: { template: 'editor_invite', name: NAME, newAccount: true, link: 'https://www.mmsplus.online/reset-password?token=sample&welcome=editor', invitedBy: 'MMS PLUS Admin' },
+  },
   { id: 'staff_access', label: 'Staff access', audience: 'Staff', when: 'When a super admin grants or removes staff roles.', sample: { template: 'staff_access', name: NAME, roles: ['editor', 'finance'] } },
   { id: 'privacy_request', label: 'Account deletion', audience: 'Everyone', when: 'When a deletion request is received, completed or declined.', sample: { template: 'privacy_request', name: NAME, status: 'received' } },
   {

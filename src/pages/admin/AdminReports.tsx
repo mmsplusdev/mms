@@ -5,6 +5,7 @@ import { Alert, Button, buttonClass, Card, EmptyState, errorMessage, Field, Inpu
 import { api } from '../../lib/api.ts';
 import { dateTime, naira } from '../../lib/format.ts';
 import type { AdminReport, AuditLogEntry } from '../../types/mms.ts';
+import { PLATFORM_SHARE_PCT } from '../../lib/walletEngine.ts';
 
 const EXPORTS = [
   { type: 'payments', label: 'Payments' },
@@ -51,7 +52,7 @@ export function ReportsTab() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <Stat label="Payments received" value={naira(report.totals.paymentsNaira)} hint={`${report.totals.paymentsCount} payments`} />
             <Stat label="Paid reads" value={report.totals.unlocksCount.toLocaleString('en-NG')} hint={naira(report.totals.grossReadsNaira)} />
-            <Stat label="Platform 20%" value={naira(report.totals.platformShareNaira)} hint={`${naira(report.totals.creatorShareNaira)} to creators`} />
+            <Stat label={`Platform ${PLATFORM_SHARE_PCT}%`} value={naira(report.totals.platformShareNaira)} hint={`${naira(report.totals.creatorShareNaira)} to creators`} />
             <Stat label="Paid out" value={naira(report.totals.paidOutNaira)} hint={`${report.totals.newUsers} new users`} />
           </div>
           <Card className="p-5 sm:p-6">

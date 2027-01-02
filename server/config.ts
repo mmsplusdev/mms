@@ -24,6 +24,8 @@ export interface AppConfig {
   blobPrivateStoreId: string | null;
   blobPrivateWebhookKey: string | null;
   cronSecret: string | null;
+  /** Meta's image model for "Create with AI" covers (AI_IMAGE_MODEL), as listed at dev.meta.ai/docs/models. */
+  aiImageModel: string;
   /** Salt for hashing IP addresses before storing them. */
   ipHashSalt: string;
   /**
@@ -78,6 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     blobPrivateStoreId: clean(env.BLOB_PRIVATE_STORE_ID),
     blobPrivateWebhookKey: clean(env.BLOB_PRIVATE_WEBHOOK_PUBLIC_KEY),
     cronSecret: clean(env.CRON_SECRET),
+    aiImageModel: clean(env.AI_IMAGE_MODEL) ?? 'muse-image-2.0',
     ipHashSalt: clean(env.IP_HASH_SALT) ?? sessionSecret ?? 'local-ip-salt',
     settingsSecret: clean(env.SETTINGS_ENCRYPTION_KEY) ?? sessionSecret ?? 'local-development-session-secret-not-for-production',
   };

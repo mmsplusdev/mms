@@ -2,6 +2,7 @@ import { Link } from 'react-router';
 import { Page } from '../components/ui.tsx';
 import { useSession } from '../lib/session.tsx';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
+import { CREATOR_SHARE_PCT } from '../lib/walletEngine.ts';
 
 /**
  * Terms of Use and Privacy Notice. Written in plain language from the platform's
@@ -76,7 +77,7 @@ export function TermsPage() {
         <ul>
           <li>You keep the copyright in what you publish. You give MMS PLUS a licence to host, display, promote and sell access to it on the platform.</li>
           <li>You confirm you own, or have permission to use, every image, video and file you upload.</li>
-          <li>You earn 80% of each paid unlock of your stories. Earnings become available after {holdDays} days, so that refunds can be handled, and are paid to your Nigerian bank account on the weekly payout day.</li>
+          <li>You earn {CREATOR_SHARE_PCT}% of each unlock of your stories, including unlocks made with bonus credits, which MMS PLUS pays for at the current credit value. Earnings become available after {holdDays} days, so that refunds can be handled, and are paid to your Nigerian bank account on the weekly payout day.</li>
           <li>We may reverse earnings for unlocks that are refunded or found to be fraudulent.</li>
         </ul>
       </section>

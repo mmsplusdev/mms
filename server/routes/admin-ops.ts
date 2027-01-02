@@ -577,7 +577,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
     res.json({ campaigns: await loadCampaignDtos(ctx.db, rows) });
   });
 
-  router.post('/admin/campaigns/:id/approve', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+  router.post('/admin/campaigns/:id/approve', requirePermission('admin'), async (req: AuthedRequest, res) => {
     const c = await ctx.db.one<CampaignRow & { owner_id: string }>(
       'SELECT c.*, a.owner_id FROM campaigns c JOIN ad_accounts a ON a.id = c.account_id WHERE c.id = $1',
       [String(req.params.id)]
@@ -610,7 +610,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
     res.json({ ok: true, status });
   });
 
-  router.post('/admin/campaigns/:id/reject', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+  router.post('/admin/campaigns/:id/reject', requirePermission('admin'), async (req: AuthedRequest, res) => {
     const { note } = parse(z.object({ note: z.string().trim().min(5, 'Tell the advertiser what to change.').max(1000) }), req.body);
     const c = await ctx.db.one<CampaignRow & { owner_id: string }>(
       'SELECT c.*, a.owner_id FROM campaigns c JOIN ad_accounts a ON a.id = c.account_id WHERE c.id = $1',
@@ -718,7 +718,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
     });
   });
 
-  router.post('/admin/advertisers/:id/:decision', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+  router.post('/admin/advertisers/:id/:decision', requirePermission('admin'), async (req: AuthedRequest, res) => {
     const decision = z.enum(['verify', 'reject', 'suspend', 'reinstate']).parse(req.params.decision);
     const { note, reasons } = parse(
       z.object({
@@ -784,7 +784,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
   });
 
   /** Opens a business's verification document for the reviewer. */
-  router.get('/admin/advertisers/:id/documents/:assetId', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+  router.get('/admin/advertisers/:id/documents/:assetId', requirePermission('admin', 'finance'), async (req: AuthedRequest, res) => {
     const a = await ctx.db.one<AdAccountRow>("SELECT * FROM ad_accounts WHERE id = $1 AND kind = 'business'", [String(req.params.id)]);
     const doc = (a?.documents ?? []).find((d) => d.assetId === String(req.params.assetId));
     const asset = doc ? await loadAsset(ctx.db, doc.assetId) : null;
@@ -809,7 +809,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
 
   const categoryLabel = z.string().trim().min(3, 'Name the category.').max(80).refine((v) => v.toLowerCase() !== 'other', 'Other is always offered.');
 
-  router.post('/admin/ad-categories', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+  router.post('/admin/ad-categories', requirePermission('admin'), async (req: AuthedRequest, res) => {
     const { label } = parse(z.object({ label: categoryLabel }), req.body);
     const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || makeId('cat');
     const max = (await ctx.db.one<{ m: number }>('SELECT COALESCE(MAX(sort_order), 0)::int AS m FROM ad_business_categories'))!.m;
@@ -822,7 +822,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
     res.status(201).json({ ok: true, id });
   });
 
-  router.patch('/admin/ad-categories/:id', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+  router.patch('/admin/ad-categories/:id', requirePermission('admin'), async (req: AuthedRequest, res) => {
     const body = parse(z.object({ label: categoryLabel.optional(), active: z.boolean().optional(), sortOrder: z.coerce.number().int().min(0).max(10_000).optional() }), req.body);
     const c = await ctx.db.one<{ id: string; label: string }>('SELECT id, label FROM ad_business_categories WHERE id = $1', [String(req.params.id)]);
     if (!c) throw new HttpError(404, 'Category not found.');
@@ -843,7 +843,7 @@ export function createAdminOpsRouter(ctx: AppContext): Router {
   });
 
   /** Removes a category nobody uses; one in use can only be hidden. */
-  router.delete('/admin/ad-categories/:id', requirePermission('moderation'), async (req: AuthedRequest, res) => {
+  router.delete('/admin/ad-categories/:id', requirePermission('admin'), async (req: AuthedRequest, res) => {
     const c = await ctx.db.one<{ id: string; label: string }>('SELECT id, label FROM ad_business_categories WHERE id = $1', [String(req.params.id)]);
     if (!c) throw new HttpError(404, 'Category not found.');
     const used = await ctx.db.one("SELECT 1 FROM ad_accounts WHERE kind = 'business' AND category = $1", [c.label]);

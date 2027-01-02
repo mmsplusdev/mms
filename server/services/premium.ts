@@ -87,7 +87,7 @@ export function toPremiumPaymentDto(p: PremiumPaymentRow): PremiumPaymentRecord 
   };
 }
 
-export async function aiUsedToday(q: Queryable, userId: string, feature: 'editor_review' | 'editor_assist' | 'ad_assist' = 'editor_review'): Promise<number> {
+export async function aiUsedToday(q: Queryable, userId: string, feature: 'editor_review' | 'editor_assist' | 'ad_assist' | 'cover_image' = 'editor_review'): Promise<number> {
   const r = await q.one<{ n: number }>(
     "SELECT count(*)::int AS n FROM ai_usage WHERE user_id = $1 AND feature = $2 AND ok AND created_at > date_trunc('day', now())",
     [userId, feature]

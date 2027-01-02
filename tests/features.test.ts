@@ -125,7 +125,7 @@ describe('staff roles', () => {
     assert.ok(fin.wallets.length > 0);
     assert.ok(fin.wallets.some((w: { email: string; staffRoles: string[] }) => w.email === 'editor@mmsplus.ng' && w.staffRoles.includes('editor')));
 
-    // Finance can read business accounts for billing, but verifying them is an editor's call.
+    // Finance can read business accounts for billing, but verifying them is a super admin's call.
     assert.equal((await finance.get('/api/admin/advertisers?status=all')).status, 200);
     assert.equal((await finance.post('/api/admin/advertisers/adb-pending-coastal/verify', {})).status, 403);
   });
@@ -161,7 +161,7 @@ describe('audience measurement', () => {
 describe('advertising', () => {
   let campaignId = '';
 
-  test('a verified business creates, pays from balance and submits an ad; an editor approves it', async () => {
+  test('a verified business creates, pays from balance and submits an ad; a super admin approves it', async () => {
     const tolu = await as('advertiser@mmsplus.ng');
     const accounts = (await tolu.get('/api/ads/accounts')).json.accounts;
     const biz = accounts.find((a: { kind: string }) => a.kind === 'business');
@@ -195,9 +195,12 @@ describe('advertising', () => {
     assert.equal((await srv.client().request('GET', '/api/ads/serve?placement=video_discovery&kind=ad', undefined, BROWSER)).json.slot, null);
 
     const editor = await as('editor@mmsplus.ng');
-    const queue = await editor.get('/api/admin/campaigns?status=under_review');
+    assert.equal((await editor.get('/api/admin/campaigns?status=under_review')).status, 403, 'editors work on stories only');
+    assert.equal((await editor.post(`/api/admin/campaigns/${campaignId}/approve`)).status, 403);
+    const superAdmin = await as('admin@mmsplus.ng');
+    const queue = await superAdmin.get('/api/admin/campaigns?status=under_review');
     assert.ok(queue.json.campaigns.some((c: { id: string }) => c.id === campaignId));
-    const approved = await editor.post(`/api/admin/campaigns/${campaignId}/approve`);
+    const approved = await superAdmin.post(`/api/admin/campaigns/${campaignId}/approve`);
     assert.equal(approved.status, 200, approved.text);
     assert.equal(approved.json.status, 'active');
   });

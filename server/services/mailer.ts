@@ -58,7 +58,7 @@ export type StaffDesk = 'moderation' | 'finance' | 'support' | 'admin';
 /** Staff roles that work each desk; super admins (role admin) get every desk. */
 const DESK_ROLES: Record<StaffDesk, string[]> = {
   moderation: ['editor'],
-  support: ['editor', 'finance'],
+  support: ['finance'],
   finance: ['finance'],
   admin: [],
 };

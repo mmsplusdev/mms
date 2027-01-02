@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { createApp } from '../server/app.ts';
 import { createContext } from '../server/bootstrap.ts';
 import { loadConfig } from '../server/config.ts';
-import type { AppContext } from '../server/context.ts';
+import type { AppContext, DrawImageRequest } from '../server/context.ts';
 import { createPgliteDb, type Db } from '../server/db/index.ts';
 import { migrate } from '../server/db/migrations.ts';
 import { seedDemoData } from '../server/seed/demo.ts';
@@ -90,6 +90,30 @@ export function createFakePaystack() {
 }
 
 export type FakePaystack = ReturnType<typeof createFakePaystack>;
+
+/**
+ * Stand-ins for Meta's Muse Image model and the public Blob store: a tiny JPEG for every
+ * drawing (or the error set in `failWith`), and saved files kept in memory.
+ */
+export function createFakeImages() {
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+  const fake = {
+    calls: [] as DrawImageRequest[],
+    saved: new Map<string, { contentType: string; size: number }>(),
+    failWith: null as Error | null,
+    reply: jpeg as Uint8Array,
+    draw: async (r: DrawImageRequest) => {
+      fake.calls.push(r);
+      if (fake.failWith) throw fake.failWith;
+      return { data: fake.reply, mediaType: 'image/jpeg' };
+    },
+    save: async (pathname: string, data: Uint8Array, contentType: string) => {
+      fake.saved.set(pathname, { contentType, size: data.byteLength });
+      return `https://blob.test/${pathname}`;
+    },
+  };
+  return fake;
+}
 
 /** Replies the fake AI sends, by the schema name the server asks for. */
 export const FAKE_AI_REPLIES: Record<string, unknown> = {
@@ -245,6 +269,7 @@ export interface TestServer {
   db: Db;
   paystack: FakePaystack;
   ai: ReturnType<typeof createFakeAi>;
+  images: ReturnType<typeof createFakeImages>;
   email: ReturnType<typeof createFakeEmail>;
   /** Waits for work the server started in the background (emails, AI assessments). */
   settle(): Promise<void>;
@@ -265,6 +290,7 @@ export async function startTestServer(
   const paystack = createFakePaystack();
   const email = createFakeEmail();
   const ai = createFakeAi();
+  const images = createFakeImages();
   const pending = new Set<Promise<unknown>>();
   let fixedNow: Date | null = null;
   const ctx = createContext(config, db, {
@@ -272,6 +298,8 @@ export async function startTestServer(
     email: email.service,
     now: () => fixedNow ?? new Date(),
     aiFetch: ai.fetch,
+    drawImage: images.draw,
+    savePublicFile: images.save,
     background: (task) => {
       const p = task.catch((err) => console.error('[background] task failed', err)).finally(() => pending.delete(p));
       pending.add(p);
@@ -288,6 +316,7 @@ export async function startTestServer(
     db,
     paystack,
     ai,
+    images,
     email,
     async settle() {
       while (pending.size) await Promise.all([...pending]);

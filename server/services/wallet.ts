@@ -404,7 +404,7 @@ export type UnlockOutcome =
   | { kind: 'unlocked'; readingTxId: string; creditsCharged: number; wallet: WalletSummary; article: ArticleRow }
   | { kind: 'already_unlocked'; readingTxId: string; wallet: WalletSummary; article: ArticleRow };
 
-/** Pay-per-read: deducts credits once, records the unlock and the creator's 80%. */
+/** Pay-per-read: deducts credits once, records the unlock and the creator's share, all at the same moment. */
 export async function unlockArticle(db: Db, userId: string, articleIdOrSlug: string): Promise<UnlockOutcome> {
   try {
     return await db.tx(async (q) => {
@@ -477,20 +477,25 @@ export async function unlockArticle(db: Db, userId: string, articleIdOrSlug: str
           description: `Unlocked: ${article.title}`,
         }
       );
-      if (plan.monetaryValueKobo > 0) {
+      // The writer earns on every unlock. Bought credits count at what the reader paid for them;
+      // bonus credits at today's credit value, paid for by MMS PLUS.
+      const promoFundedKobo = plan.promoCreditsUsed * settings.creditValueKobo;
+      const split = calculateRevenueSplit(plan.monetaryValueKobo + promoFundedKobo);
+      if (split.grossKobo > 0) {
         await q.query(
           `INSERT INTO creator_earnings (id, earning_ref, reading_tx_id, creator_id, article_id,
-             gross_kobo, creator_share_kobo, platform_share_kobo, status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'available')`,
+             gross_kobo, creator_share_kobo, platform_share_kobo, promo_funded_kobo, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'available')`,
           [
             makeId('ern'),
             makeRef('ERN'),
             readingTxId,
             article.author_id,
             article.id,
-            plan.revenueSplit.grossKobo,
-            plan.revenueSplit.creatorShareKobo,
-            plan.revenueSplit.platformShareKobo,
+            split.grossKobo,
+            split.creatorShareKobo,
+            split.platformShareKobo,
+            promoFundedKobo,
           ]
         );
       }

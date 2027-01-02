@@ -1,6 +1,7 @@
 import type { ArticleCategory, ArticleDetail, ArticleSummary, ArticleVideo, ContentType } from '../../src/types/mms.ts';
 import type { Queryable } from '../db/index.ts';
 import { naira } from '../http.ts';
+import { freeOpening, wholeStory } from '../../src/lib/text.ts';
 import { creditCost, type Settings } from './settings.ts';
 import type { ArticleRow } from './wallet.ts';
 
@@ -50,7 +51,8 @@ export function toSummary(a: Omit<ArticleRow, 'full_content'>, settings: Setting
     authorId: a.author_id,
     authorName: a.author_name,
     readTimeMinutes: a.read_time_minutes,
-    previewContent: a.preview_content,
+    // Only the opening paragraph is free; the rest of the story is for readers who pay.
+    previewContent: freeOpening(a.preview_content),
     coverImageUrl: a.cover_image_url,
     publishedAt: a.published_at ?? a.updated_at,
     isFeatured: a.is_featured,
@@ -277,10 +279,13 @@ export async function getArticleForViewer(
     [a.author_id, viewer?.id ?? '']
   );
 
+  const story = wholeStory(a.preview_content ?? '', a.full_content ?? '');
   return {
     ...summary,
     status: a.status,
-    fullContent: open ? a.full_content : null,
+    // Readers who have not paid see the story's first paragraph; everyone else the whole story.
+    previewContent: freeOpening(story),
+    fullContent: open ? story : null,
     access,
     isUnlocked: open,
     lockedReason,

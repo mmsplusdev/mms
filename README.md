@@ -1,6 +1,6 @@
 # MMS PLUS
 
-Pay-per-read publishing for maritime, trade and business intelligence. Readers top up a prepaid credit wallet (1 credit = ₦10) and unlock stories one at a time. Writers keep 80% of every paid read and are paid out every Thursday; the platform keeps 20%.
+Pay-per-read publishing for maritime, trade and business intelligence. Readers top up a prepaid credit wallet (1 credit = ₦10) and unlock stories one at a time. Writers keep 70% of every paid read and are paid out every Thursday; the platform keeps 30%.
 
 - **Readers:** buy credits with Paystack, unlock stories, save them, comment, refer friends for bonus credits, and ask for a refund if a story is broken.
 - **Creators and publishers:** write in Markdown with image uploads, save drafts, submit for review, track earnings and request payouts to a Nigerian bank account.

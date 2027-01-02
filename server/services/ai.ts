@@ -150,7 +150,7 @@ export async function aiAvailable(ctx: AppContext): Promise<boolean> {
   return Boolean(p && p.model && decryptSecret(ctx.config.settingsSecret, p.api_key_enc));
 }
 
-type Feature = 'editor_review' | 'editor_assist' | 'ad_assist' | 'editorial_assessment' | 'connection_test';
+type Feature = 'editor_review' | 'editor_assist' | 'ad_assist' | 'cover_image' | 'editorial_assessment' | 'connection_test';
 
 export interface AiRequest {
   feature: Feature;

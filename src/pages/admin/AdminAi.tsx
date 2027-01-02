@@ -7,11 +7,13 @@ import { date, dateTime, naira, timeAgo } from '../../lib/format.ts';
 import type { AdminPremiumData, AiAdminData, AiProviderDto } from '../../types/mms.ts';
 import { NoteDialog, type NoteRequest, useAdminAction } from './shared.tsx';
 import { type VerifyTarget, VerifyUserDialog } from './VerifyUserDialog.tsx';
+import { COVER_IMAGES_PER_DAY, SITE_COVER_IMAGES_PER_DAY } from '../../lib/aiCover.ts';
 
 const FEATURE_LABEL: Record<string, string> = {
   editor_review: 'AI Editor review',
   editor_assist: 'Writing help',
   ad_assist: 'Ad writing help',
+  cover_image: 'AI cover picture',
   editorial_assessment: 'Submission assessment',
   connection_test: 'Connection test',
 };
@@ -97,13 +99,18 @@ export function AiPremiumTab() {
         </Card>
       </div>
 
+      <p className="text-[13px] leading-relaxed text-ink-3 max-w-3xl">
+        “Create with AI” cover pictures are drawn by Meta’s Muse Image model with the Meta Muse key above, even when another provider is active for writing. Meta charges
+        about $0.01 a picture; each Premium writer can make {COVER_IMAGES_PER_DAY} a day, and {SITE_COVER_IMAGES_PER_DAY} a day across the site.
+      </p>
+
       <PremiumSettings data={data} onSaved={load} />
 
       <section>
         <h2 className="font-sans text-[15px] font-semibold text-ink mb-3">AI usage</h2>
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
           <Stat label="Requests, last 30 days" value={data.usage.last30.total.toLocaleString('en-NG')} hint={`${data.usage.today} today`} />
-          <Stat label="AI Editor reviews" value={data.usage.last30.editorReviews.toLocaleString('en-NG')} hint={`${data.usage.last30.assists.toLocaleString('en-NG')} writing helps · ${data.usage.last30.adAssists.toLocaleString('en-NG')} for advertisers`} />
+          <Stat label="AI Editor reviews" value={data.usage.last30.editorReviews.toLocaleString('en-NG')} hint={`${data.usage.last30.assists.toLocaleString('en-NG')} writing helps · ${data.usage.last30.adAssists.toLocaleString('en-NG')} for advertisers · ${(data.usage.last30.coverImages ?? 0).toLocaleString('en-NG')} cover pictures`} />
           <Stat label="Submission assessments" value={data.usage.last30.assessments.toLocaleString('en-NG')} />
           <Stat
             label="Failed"

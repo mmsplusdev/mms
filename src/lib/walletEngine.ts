@@ -12,8 +12,11 @@ export const PLATFORM_TIME_ZONE = 'Africa/Lagos';
 
 export const KOBO_PER_NAIRA = 100;
 export const DEFAULT_CREDIT_VALUE_KOBO = 10 * KOBO_PER_NAIRA; // ₦10 per credit
-export const CREATOR_REVENUE_SHARE = 0.8;
-export const PLATFORM_REVENUE_SHARE = 0.2;
+/** Writers keep 70% of every read; MMS PLUS keeps 30%. Change the split here: everything reads it. */
+export const CREATOR_REVENUE_SHARE = 0.7;
+export const PLATFORM_REVENUE_SHARE = 0.3;
+export const CREATOR_SHARE_PCT = Math.round(CREATOR_REVENUE_SHARE * 100);
+export const PLATFORM_SHARE_PCT = 100 - CREATOR_SHARE_PCT;
 export const MIN_WITHDRAWAL_KOBO = 10_000 * KOBO_PER_NAIRA; // ₦10,000
 export const DEFAULT_REFERRER_BONUS_CREDITS = 15;
 export const DEFAULT_REFERRED_WELCOME_CREDITS = 10;
@@ -43,7 +46,7 @@ export interface RevenueSplitResult {
 }
 
 /**
- * Exact 80% creator / 20% MMS PLUS split in whole kobo.
+ * Exact creator / MMS PLUS split (70% / 30%) in whole kobo.
  * creatorShareKobo + platformShareKobo === grossKobo always holds.
  */
 export function calculateRevenueSplit(grossKobo: number): RevenueSplitResult {
@@ -74,7 +77,7 @@ export interface CreditConsumptionPlan {
 /**
  * Plans an unlock: purchased credits are spent first, then promotional credits.
  * Never produces a negative balance. Only purchased credits carry money, so the
- * creator's 80% is computed from purchasedCreditsUsed × credit value.
+ * creator's share is computed from purchasedCreditsUsed × credit value.
  */
 export function planCreditConsumption(
   purchasedCredits: number,
@@ -346,14 +349,14 @@ export function getAccountRoleDisplay(
         role: 'publisher',
         accountLabel: 'Publisher Account',
         shortLabel: 'Publisher',
-        tagline: 'Editorial Desk · Publish & 80% Share',
+        tagline: `Editorial Desk · Publish & ${CREATOR_SHARE_PCT}% Share`,
       };
     case 'creator':
       return {
         role: 'creator',
         accountLabel: 'Creator Account',
         shortLabel: 'Creator',
-        tagline: 'Independent Author · 80% Revenue Share',
+        tagline: `Independent Author · ${CREATOR_SHARE_PCT}% Revenue Share`,
       };
     case 'admin':
       return {

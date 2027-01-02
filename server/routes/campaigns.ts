@@ -176,7 +176,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
     ]);
 
   const verificationAlert = async (user: NonNullable<AuthedRequest['authUser']>, b: CleanBusiness, resubmitted: boolean) =>
-    emailStaff(ctx, 'moderation', {
+    emailStaff(ctx, 'admin', {
       kind: 'advertiser',
       title: `${resubmitted ? 'Resubmitted' : 'Business'} to verify: ${b.businessName}`,
       summary: resubmitted
@@ -266,13 +266,13 @@ export function createCampaignsRouter(ctx: AppContext): Router {
 
   /** Verification history the owner can see: submitted, not verified (with reasons), resubmitted, verified. */
   router.get('/ads/accounts/:id/history', requireAuth, async (req: AuthedRequest, res) => {
-    const { account } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'viewer', hasPermission(req, 'moderation'));
-    res.json({ events: await accountHistory(ctx, account.id, hasPermission(req, 'moderation')) });
+    const { account } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'viewer', hasPermission(req, 'finance'));
+    res.json({ events: await accountHistory(ctx, account.id, hasPermission(req, 'finance')) });
   });
 
   /** Opens a verification document through a short-lived private link. */
   router.get('/ads/accounts/:id/documents/:assetId', requireAuth, async (req: AuthedRequest, res) => {
-    const { account } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'viewer', hasPermission(req, 'moderation'));
+    const { account } = await accountFor(ctx.db, String(req.params.id), req.authUser!.id, 'viewer', hasPermission(req, 'finance'));
     const doc = (account.documents ?? []).find((d) => d.assetId === String(req.params.assetId));
     const asset = doc ? await loadAsset(ctx.db, doc.assetId) : null;
     if (!asset) throw new HttpError(404, 'Document not found.');
@@ -557,7 +557,7 @@ export function createCampaignsRouter(ctx: AppContext): Router {
   const loadOwn = async (req: AuthedRequest, need: 'viewer' | 'manager' | 'owner' = 'viewer') => {
     const c = await ctx.db.one<CampaignRow>('SELECT * FROM campaigns WHERE id = $1', [String(req.params.id)]);
     if (!c) throw new HttpError(404, 'Campaign not found.');
-    await accountFor(ctx.db, c.account_id, req.authUser!.id, need, hasPermission(req, 'moderation', 'finance') && need === 'viewer');
+    await accountFor(ctx.db, c.account_id, req.authUser!.id, need, hasPermission(req, 'finance') && need === 'viewer');
     return c;
   };
 
@@ -1004,7 +1004,7 @@ async function campaignSubmittedEmails(ctx: AppContext, campaignId: string, user
   await emailUser(ctx, userId, (u) => ({ template: 'campaign_submitted', name: u.name, campaign: c.name, link: promotion ? '/studio' : `/ads/campaigns/${campaignId}` }));
   await emailStaff(
     ctx,
-    'moderation',
+    'admin',
     {
       kind: 'campaign',
       title: `${promotion ? 'Promotion' : 'Ad'} to review: ${c.name}`,

@@ -199,10 +199,11 @@ export function TopBar({ theme, onToggleTheme }: { theme: 'light' | 'dark'; onTo
                         <div className="mt-1 eyebrow !text-[9.5px] text-brass-ink">{role.accountLabel}</div>
                       </div>
                     </div>
-                    {wallet && !writer && (
+                    {/* Writers read their own stories free and pay for everyone else's, like any reader. */}
+                    {wallet && (
                       <div className="px-4 py-3 border-b border-line bg-surface-2/50 flex items-center justify-between">
                         <div>
-                          <div className="text-xs text-ink-3">Reading balance</div>
+                          <div className="text-xs text-ink-3">{writer ? 'Balance for reading others’ stories' : 'Reading balance'}</div>
                           <div className="font-mono text-sm font-semibold text-ink tabular-nums">
                             {wallet.totalCredits} credits <span className="text-ink-3 font-normal">· {naira(wallet.totalCredits * creditValue)}</span>
                           </div>

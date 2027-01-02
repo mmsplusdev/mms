@@ -2,6 +2,7 @@ import { CATEGORY_THEMES } from '../../src/lib/categoryTheme.ts';
 import type { ArticleCategory, UserRole } from '../../src/types/mms.ts';
 import type { EmailCategory } from './categories.ts';
 import type { Block, EmailSpec } from './layout.ts';
+import { CREATOR_SHARE_PCT } from '../../src/lib/walletEngine.ts';
 
 /**
  * Every email MMS PLUS sends. Links may be absolute or site paths ("/wallet"); the layout
@@ -30,6 +31,7 @@ export type EmailTemplate =
   | { template: 'account_status'; name: string; status: 'suspended' | 'active' }
   | { template: 'role_changed'; name: string; role: 'reader' | 'creator' | 'publisher' }
   | { template: 'staff_access'; name: string; roles: string[] }
+  | { template: 'editor_invite'; name: string; newAccount: boolean; link: string; invitedBy: string }
   | { template: 'privacy_request'; name: string; status: 'received' | 'completed' | 'declined'; note?: string | null }
   // Readers: wallet and receipts
   | {
@@ -186,7 +188,7 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
               ? [
                   { title: 'Set up your studio', text: 'Add a short bio and the topics you cover so readers know why to follow you.' },
                   { title: 'Write your first story', text: 'Use the editor to draft, add images, video or a PDF report, and set the story free or premium.' },
-                  { title: 'Get paid every Thursday', text: '**80%** of every paid read goes to you, paid straight to your Nigerian bank account.' },
+                  { title: 'Get paid every Thursday', text: `**${CREATOR_SHARE_PCT}%** of every paid read goes to you, paid straight to your Nigerian bank account.` },
                 ]
               : [
                   { title: 'Read a free preview of any story', text: 'Every story opens with a preview, so you know what you are paying for.' },
@@ -203,7 +205,7 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
       const writer = WRITER_ROLES.includes(m.role);
       return spec('account', {
         subject: writer ? 'Your MMS PLUS studio is open' : 'You’re in. Welcome to MMS PLUS',
-        preheader: writer ? 'Write, publish and earn 80% of every paid read.' : 'Here is how to get the most from MMS PLUS.',
+        preheader: writer ? `Write, publish and earn ${CREATOR_SHARE_PCT}% of every paid read.` : 'Here is how to get the most from MMS PLUS.',
         icon: 'party-popper',
         eyebrow: writer ? 'Your studio is ready' : 'Welcome to MMS PLUS',
         title: writer ? `Let’s get your first story out, ${first(m.name)}` : `Welcome to MMS PLUS, ${first(m.name)}`,
@@ -215,7 +217,7 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
               {
                 type: 'stats',
                 items: [
-                  { label: 'Your share', value: '80%' },
+                  { label: 'Your share', value: `${CREATOR_SHARE_PCT}%` },
                   { label: 'Payouts', value: 'Thursday' },
                   { label: 'Formats', value: '4' },
                 ],
@@ -310,11 +312,30 @@ export function buildEmail(m: EmailTemplate): EmailSpec {
         eyebrow: 'Account updated',
         title: writer ? 'Your studio is open' : 'You’re now a reader',
         intro: writer
-          ? `Hi ${first(m.name)}, our team has made your account a **${m.role}** account. You can write and submit stories, and earn 80% of every paid read.`
+          ? `Hi ${first(m.name)}, our team has made your account a **${m.role}** account. You can write and submit stories, and earn ${CREATOR_SHARE_PCT}% of every paid read.`
           : `Hi ${first(m.name)}, your account is now a reader account. Stories you published stay in our records, and any earnings due to you are still paid out.`,
         blocks: writer ? [{ type: 'button', label: 'Open the studio', href: '/studio' }] : [{ type: 'button', label: 'Browse stories', href: '/' }],
       });
     }
+
+    case 'editor_invite':
+      return spec('account', {
+        subject: 'You’re now an editor at MMS PLUS',
+        preheader: m.newAccount ? 'Choose a password to open the editorial desk.' : 'Sign in to open the editorial desk.',
+        icon: 'badge-check',
+        eyebrow: 'Editorial desk',
+        title: 'Welcome to the editorial team',
+        intro: `Hi ${first(m.name)}, ${m.invitedBy} has added you as an editor at MMS PLUS. You will review the stories writers submit: read them in full, edit them, and approve, send back or reject them.`,
+        blocks: m.newAccount
+          ? [
+              { type: 'button', label: 'Choose your password', href: m.link },
+              { type: 'small', text: 'This link works for 7 days and only once. After that, use “Forgot password” on the sign-in page with this email address.' },
+            ]
+          : [
+              { type: 'button', label: 'Open the editorial desk', href: m.link },
+              { type: 'small', text: 'Sign in with your usual email and password. New submissions also arrive by email; you can switch those alerts off under Email preferences.' },
+            ],
+      });
 
     case 'staff_access':
       return spec('account', {

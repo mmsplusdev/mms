@@ -34,6 +34,7 @@ import { useSession } from '../lib/session.tsx';
 import { useToast } from '../components/Toast.tsx';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import { IN_EDITORIAL_REVIEW, type AppealRecord, type Bank, type CreatorArticleRow, type CreatorDashboardData } from '../types/mms.ts';
+import { CREATOR_SHARE_PCT } from '../lib/walletEngine.ts';
 
 type View = 'overview' | 'stories' | 'audience' | 'earnings' | 'payouts';
 const VIEWS: View[] = ['stories', 'audience', 'earnings', 'payouts'];
@@ -42,7 +43,7 @@ const VIEW_INTRO: Record<View, string> = {
   overview: '',
   stories: 'Every story you have written and where it is in the editorial process: Submitted, Under review, Revision required, Approved, Rejected or Published.',
   audience: 'Who reads your work: views, qualified reads, video plays, shares and followers.',
-  earnings: 'Your 80% share of every paid read. New earnings clear after a short hold.',
+  earnings: `Your ${CREATOR_SHARE_PCT}% share of every read, bonus-credit reads included. New earnings clear after a short hold.`,
   payouts: 'Withdraw what you have earned to a Nigerian bank account.',
 };
 
@@ -235,7 +236,7 @@ export function StudioPage() {
             </>
           }
         >
-          Write, publish and keep 80% of every paid read.
+          Write, publish and keep {CREATOR_SHARE_PCT}% of every paid read.
           {inReview > 0 && ` ${plural(inReview, 'story is', 'stories are')} with the editors now.`}
         </PageHeader>
       ) : (
@@ -274,7 +275,7 @@ export function StudioPage() {
             <>
               <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-5">
                 <Stat label="Paid reads" value={m.totalReads.toLocaleString('en-NG')} hint={`${m.totalCreditsConsumed.toLocaleString('en-NG')} credits spent on your work`} />
-                <Stat label="Your 80% share" value={naira(m.creatorShareNaira)} hint={`of ${naira(m.grossMonetaryNaira)} gross`} />
+                <Stat label={`Your ${CREATOR_SHARE_PCT}% share`} value={naira(m.creatorShareNaira)} hint={`of ${naira(m.grossMonetaryNaira)} gross`} />
                 <Stat label="Ready to withdraw" value={naira(m.withdrawableBalanceNaira)} hint={`${naira(m.pendingEarningsNaira)} clearing (${m.earningsHoldDays}-day hold)`} accent />
                 <Stat label="Paid out to you" value={naira(m.totalWithdrawnNaira)} />
               </div>
@@ -305,7 +306,7 @@ export function StudioPage() {
 
           {view === 'earnings' &&
             (data.earningsHistory.length === 0 ? (
-              <EmptyState title="No paid reads yet">Each time a reader unlocks one of your stories, 80% of the price appears here.</EmptyState>
+              <EmptyState title="No paid reads yet">Each time a reader unlocks one of your stories, {CREATOR_SHARE_PCT}% of the price appears here.</EmptyState>
             ) : (
               <Card className="px-2 sm:px-3 py-1">
                 <Table>
@@ -314,7 +315,7 @@ export function StudioPage() {
                       <th>When</th>
                       <th>Story</th>
                       <th className="text-right">Reader paid</th>
-                      <th className="text-right">Your 80%</th>
+                      <th className="text-right">Your {CREATOR_SHARE_PCT}%</th>
                       <th>Status</th>
                     </tr>
                   </thead>
@@ -537,7 +538,7 @@ function EarningsChart({ earnings }: { earnings: CreatorDashboardData['earningsH
       <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
         <div>
           <h2 className="font-sans text-[15px] font-semibold text-ink">Your earnings, last 30 days</h2>
-          <p className="mt-0.5 text-[13px] text-ink-3">Your 80% share by day, Lagos time. Refunded reads are left out.</p>
+          <p className="mt-0.5 text-[13px] text-ink-3">Your {CREATOR_SHARE_PCT}% share by day, Lagos time. Refunded reads are left out.</p>
         </div>
         <div className="text-right">
           <div className="text-[26px] leading-none font-semibold tracking-tight text-ink">{naira(total)}</div>

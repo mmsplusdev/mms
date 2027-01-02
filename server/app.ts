@@ -16,7 +16,8 @@ import { createCronRouter } from './routes/cron.ts';
 import { createEmailRouter, oneClickUnsubscribe } from './routes/email.ts';
 import { createPaymentsRouter, paystackWebhookHandler } from './routes/payments.ts';
 import { createPublicRouter } from './routes/public.ts';
-import { createSeoRouter, type TemplateLoader } from './routes/seo.ts';
+import { createEditorsRouter } from './routes/editors.ts';
+import { createSeoRouter, createShareImageRouter, type TemplateLoader } from './routes/seo.ts';
 import { createUploadsRouter } from './routes/uploads.ts';
 import { securityHeaders } from './security-headers.ts';
 
@@ -71,6 +72,8 @@ export function createApp(ctx: AppContext, opts: AppOptions = {}): Express {
   app.use('/api', createUploadsRouter(ctx));
   app.use('/api', createEmailRouter(ctx));
   app.use('/api', createCronRouter(ctx));
+  app.use('/api', createEditorsRouter(ctx));
+  app.use('/api', createShareImageRouter(ctx));
   app.use('/api', () => {
     throw new HttpError(404, 'API route not found.');
   });

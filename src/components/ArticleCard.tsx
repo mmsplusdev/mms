@@ -1,8 +1,9 @@
 import { Link } from 'react-router';
-import { Bookmark, Check, FileText, Film, Gift, Images, Lock, MessageSquare } from 'lucide-react';
+import { Bookmark, Check, FileText, Film, Gift, Images, Lock, MessageSquare, Sparkles } from 'lucide-react';
 import { CoverArt } from './art/CoverArt.tsx';
 import { getCategoryTheme } from '../lib/categoryTheme.ts';
 import { date, naira } from '../lib/format.ts';
+import { isAiCover } from '../lib/aiCover.ts';
 import { stripMarkdown } from '../lib/text.ts';
 import type { ArticleCategory, ArticleSummary, ContentType } from '../types/mms.ts';
 import { VerifiedBadge } from './VerifiedBadge.tsx';
@@ -41,9 +42,31 @@ function CoverWithBadge({ article, className }: { article: ArticleSummary; class
   );
 }
 
-export function StoryCover({ article, className = '' }: { article: Pick<ArticleSummary, 'id' | 'category' | 'coverImageUrl'>; className?: string }) {
+/** Shown on covers made with "Create with AI", so no reader takes one for a news photograph. */
+export function AiCoverLabel({ className = '' }: { className?: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm ${className}`}>
+      <Sparkles className="w-3 h-3" aria-hidden="true" />
+      Illustration made with AI
+    </span>
+  );
+}
+
+export function StoryCover({
+  article,
+  className = '',
+  labelAi = false,
+}: {
+  article: Pick<ArticleSummary, 'id' | 'category' | 'coverImageUrl'>;
+  className?: string;
+  /** Adds the "made with AI" label on AI covers; the parent must be positioned. */
+  labelAi?: boolean;
+}) {
   return article.coverImageUrl ? (
-    <img src={article.coverImageUrl} alt="" loading="lazy" className={`object-cover ${className}`} />
+    <>
+      <img src={article.coverImageUrl} alt="" loading="lazy" className={`object-cover ${className}`} />
+      {labelAi && isAiCover(article.coverImageUrl) && <AiCoverLabel className="absolute left-3 bottom-3" />}
+    </>
   ) : (
     <CoverArt seed={article.id} category={article.category} className={className} />
   );

@@ -13,7 +13,7 @@ import { COVERAGE_AREAS, coverageLabel } from '../lib/coverage.ts';
 import { greeting, longDate, naira } from '../lib/format.ts';
 import { useDocumentTitle } from '../lib/useDocumentTitle.ts';
 import { isPublisherRole, useSession } from '../lib/session.tsx';
-import { CREATOR_REVENUE_SHARE } from '../lib/walletEngine.ts';
+import { CREATOR_REVENUE_SHARE, CREATOR_SHARE_PCT, PLATFORM_REVENUE_SHARE } from '../lib/walletEngine.ts';
 import { ARTICLE_CATEGORIES, CONTENT_TYPES, type ArticleCategory, type ArticleSummary, type ContentType } from '../types/mms.ts';
 
 const PAGE_SIZE = 12;
@@ -313,16 +313,20 @@ function Hero() {
       <div className="relative max-w-page mx-auto px-5 sm:px-8 pt-14 pb-16 lg:pt-20 lg:pb-24 grid lg:grid-cols-12 gap-12 lg:gap-10 items-center">
         <div className="lg:col-span-5 animate-fade-up">
           <div className="eyebrow text-brass-ink dark:text-gold-light">Welcome to MMS Plus</div>
-          <h1 className="mt-6 text-[44px] sm:text-[58px] lg:text-[64px] leading-[0.98] font-normal tracking-[-0.025em] text-balance text-ink dark:text-paper">
+          <p className="mt-3 font-mono text-[12px] sm:text-[13px] font-semibold uppercase tracking-[0.18em] text-ink-3 dark:text-mist">News. Intelligence. Research.</p>
+          <h1 className="mt-5 text-[44px] sm:text-[58px] lg:text-[64px] leading-[0.98] font-normal tracking-[-0.025em] text-balance text-ink dark:text-paper">
             Your voice has value. <em className="text-brass-ink dark:text-gold-light">Get paid for it.</em>
           </h1>
           <p className="mt-6 text-[17px] sm:text-[18px] leading-relaxed text-ink-2 dark:text-mist max-w-[34rem] text-pretty">
-            MMS Plus is the home for writers, creators, storytellers, journalists and media professionals. Publish your work, build a loyal audience and earn
-            80% as readers subscribe.
+            MMS Plus is an AI-powered digital publishing and media platform built for writers, creators, storytellers, journalists and media professionals.
           </p>
           <p className="mt-4 text-[16px] sm:text-[17px] leading-relaxed text-ink-2 dark:text-mist max-w-[34rem] text-pretty">
-            For readers, it’s a place to discover compelling stories, trusted journalism and fresh perspectives, while directly supporting the people behind
-            them.
+            Publish your articles, news reports, research, stories and creative work. Build a loyal audience, grow your influence and earn from your valuable
+            content.
+          </p>
+          <p className="mt-4 text-[16px] sm:text-[17px] leading-relaxed text-ink-2 dark:text-mist max-w-[34rem] text-pretty">
+            For readers, MMS Plus is a destination to discover compelling stories, trusted journalism, valuable research and fresh perspectives while
+            supporting the people behind the content.
           </p>
           <div className="mt-9 text-[12px] font-semibold uppercase tracking-[0.14em] text-ink-3 dark:text-mist/80">Create and Monetize</div>
           <div className="mt-3 flex flex-wrap gap-3">
@@ -559,7 +563,7 @@ function HowItWorks() {
       n: '03',
       Art: SpotPayout,
       title: 'The writer gets paid',
-      body: `80% of every read goes straight to the writer, paid out every ${settings?.withdrawalDay ?? 'Thursday'}. That keeps specialist reporting alive.`,
+      body: `${CREATOR_SHARE_PCT}% of every read goes straight to the writer, paid out every ${settings?.withdrawalDay ?? 'Thursday'}. That keeps specialist reporting alive.`,
     },
   ];
   return (
@@ -620,15 +624,17 @@ function WritersBand() {
       <div className="relative max-w-page mx-auto px-5 sm:px-8 py-20 grid lg:grid-cols-12 gap-10 items-center">
         <div className="lg:col-span-7">
           <div className="eyebrow text-gold-light">For writers and journalists</div>
-          <h2 className="mt-4 text-[34px] sm:text-[44px] leading-[1.04] font-normal tracking-[-0.02em] text-balance">Your expertise, paid by the read.</h2>
+          <h2 className="mt-4 text-[34px] sm:text-[44px] leading-[1.04] font-normal tracking-[-0.02em] text-balance">
+            Your stories. Your voice. <em className="text-gold-light">Your earnings.</em>
+          </h2>
           <p className="mt-5 text-[16px] leading-relaxed text-mist max-w-xl">
-            Publish news, investigations, research and opinion, and earn from every verified reader click. Editors review every story before it goes live, and
-            you see every paid read in your studio.
+            Stop giving your valuable stories, news reports and intellectual work away for free.
           </p>
+          <p className="mt-3 text-[16px] leading-relaxed text-paper max-w-xl font-medium">Publish your work. Build your audience. Get rewarded.</p>
           <ul className="mt-7 grid sm:grid-cols-2 gap-x-8 gap-y-3 text-[14.5px] text-paper/90 max-w-xl">
             {[
               'Monetize your intellectual content directly',
-              'Keep 80% of every paid read',
+              `Keep ${CREATOR_SHARE_PCT}% of every paid read`,
               'Real-time earnings dashboard',
               'Analytics and readership tracking',
               'You keep your intellectual property',
@@ -645,20 +651,21 @@ function WritersBand() {
               <ArrowRight className="w-4 h-4" />
             </Button>
           </div>
+          <p className="mt-8 font-serif text-[19px] italic text-gold-light">Welcome to MMS Plus — where quality content meets opportunity.</p>
         </div>
         <div className="lg:col-span-5">
           <div className="relative rounded-2xl border border-white/12 bg-white/[0.03] p-8">
-            <div className="font-serif text-[120px] sm:text-[150px] leading-[0.8] text-gold tracking-[-0.04em]">80%</div>
+            <div className="font-serif text-[120px] sm:text-[150px] leading-[0.8] text-gold tracking-[-0.04em]">{CREATOR_SHARE_PCT}%</div>
             <div className="mt-6 grid grid-cols-[1fr_auto] gap-y-2.5 text-[14px] text-mist">
               <span>A reader unlocks a {exampleCredits}-credit story</span>
               <span className="font-mono text-paper">{naira(gross)}</span>
               <span>Your share</span>
-              <span className="font-mono text-gold-light">{naira(gross * 0.8)}</span>
+              <span className="font-mono text-gold-light">{naira(gross * CREATOR_REVENUE_SHARE)}</span>
               <span>Platform</span>
-              <span className="font-mono text-paper/70">{naira(gross * 0.2)}</span>
+              <span className="font-mono text-paper/70">{naira(gross * PLATFORM_REVENUE_SHARE)}</span>
             </div>
             <div className="mt-6 h-2 rounded-full bg-white/10 overflow-hidden" aria-hidden="true">
-              <div className="h-full w-4/5 bg-gold" />
+              <div className="h-full bg-gold" style={{ width: `${CREATOR_SHARE_PCT}%` }} />
             </div>
           </div>
         </div>

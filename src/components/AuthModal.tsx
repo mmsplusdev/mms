@@ -6,6 +6,7 @@ import { api } from '../lib/api.ts';
 import { naira } from '../lib/format.ts';
 import { profileReminderSnoozed, profileSetupPath } from '../lib/profile.ts';
 import { isPublisherRole, useSession } from '../lib/session.tsx';
+import { CREATOR_SHARE_PCT } from '../lib/walletEngine.ts';
 import { Alert, Button, errorMessage, Field, Input, Modal } from './ui.tsx';
 
 const ROLES = [
@@ -53,7 +54,11 @@ export function AuthModal() {
       const u = session.user;
       const needsProfile = Boolean(u && !u.profileCompleted && !profileReminderSnoozed(u.id));
       const creating = mode === 'register' ? role !== 'reader' : auth.intent === 'create';
-      if (creating && !isPublisherRole(u?.role)) {
+      // Editors (staff who are not super admins) start at the editorial desk.
+      const editorOnly = mode === 'login' && !creating && u?.role !== 'admin' && Boolean(u?.permissions?.includes('moderation'));
+      if (editorOnly && !location.pathname.startsWith('/editorial') && !location.pathname.startsWith('/articles/')) {
+        navigate('/editorial');
+      } else if (creating && !isPublisherRole(u?.role)) {
         openSwitch(auth.role === 'publisher' ? 'publisher' : 'creator');
       } else if (creating) {
         const studio = mode === 'register' ? '/studio?welcome=1' : '/studio';
@@ -82,7 +87,7 @@ export function AuthModal() {
             title: 'Your voice has value. Get paid for it.',
             body: 'Publish news, investigations, research, opinion and video, and earn from every verified read.',
             points: [
-              'Keep 80% of every paid read',
+              `Keep ${CREATOR_SHARE_PCT}% of every paid read`,
               `Payouts every ${settings?.withdrawalDay ?? 'Thursday'} to a Nigerian bank`,
               'Your studio opens as soon as you sign up',
             ],

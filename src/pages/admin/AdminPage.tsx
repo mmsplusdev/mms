@@ -14,6 +14,7 @@ import {
   LifeBuoy,
   Mail,
   Megaphone,
+  Newspaper,
   Rocket,
   Scale,
   UserX,
@@ -47,6 +48,7 @@ import { FraudTab, PaymentsTab, UsersTab } from './AdminPeople.tsx';
 import { AuditTab, ReportsTab } from './AdminReports.tsx';
 import { SettingsTab } from './AdminSettings.tsx';
 import { EmailsTab } from './AdminEmails.tsx';
+import { EditorsTab } from './AdminEditors.tsx';
 
 type Tab =
   | 'overview'
@@ -69,6 +71,7 @@ type Tab =
   | 'fraud'
   | 'support'
   | 'users'
+  | 'editors'
   | 'privacy'
   | 'settings'
   | 'emails'
@@ -176,7 +179,7 @@ export function AdminPage() {
             id: 'promotions',
             label: 'Story promotions',
             icon: Rocket,
-            needs: ['moderation', 'finance'],
+            needs: ['finance'],
             count: k?.campaignsInReview,
             blurb: 'Creators paying to promote their own stories.',
           },
@@ -184,14 +187,14 @@ export function AdminPage() {
             id: 'ads',
             label: 'Business ads',
             icon: Megaphone,
-            needs: ['moderation', 'finance'],
+            needs: ['finance'],
             blurb: 'Display, video and carousel ads from verified businesses.',
           },
           {
             id: 'advertisers',
             label: 'Advertisers',
             icon: BadgeCheck,
-            needs: ['moderation'],
+            needs: ['finance'],
             count: k?.advertisersPending,
             blurb: 'Check businesses before their ads can run.',
           },
@@ -199,7 +202,7 @@ export function AdminPage() {
             id: 'ad-analytics',
             label: 'Ad analytics',
             icon: TrendingUp,
-            needs: ['moderation', 'finance'],
+            needs: ['finance'],
             blurb: 'Valid and filtered impressions, reach, clicks and revenue across the network.',
           },
           {
@@ -221,7 +224,7 @@ export function AdminPage() {
             id: 'ad-categories',
             label: 'Business categories',
             icon: Tags,
-            needs: ['moderation'],
+            needs: ['admin'],
             blurb: 'The categories businesses choose from when they sign up.',
           },
         ],
@@ -286,6 +289,13 @@ export function AdminPage() {
             icon: Users,
             needs: ['admin'],
             blurb: 'Accounts, roles, staff access, balances and credit adjustments.',
+          },
+          {
+            id: 'editors',
+            label: 'Editors',
+            icon: Newspaper,
+            needs: ['admin'],
+            blurb: 'Add human editors by email. They review, edit, approve and reject submitted stories.',
           },
           {
             id: 'privacy',
@@ -431,6 +441,8 @@ export function AdminPage() {
             <RefundsTab onChange={reload} />
           ) : tab === 'users' ? (
             <UsersTab data={data} onChange={reload} />
+          ) : tab === 'editors' ? (
+            <EditorsTab />
           ) : tab === 'payments' ? (
             <PaymentsTab data={data} onChange={reload} />
           ) : tab === 'fraud' ? (
@@ -526,7 +538,7 @@ function Overview({ data, openFraud, onOpen, can }: { data: AdminOverviewData; o
         label: 'Campaigns to review',
         value: k.campaignsInReview,
         hint: 'Promotions and ads',
-        needs: ['moderation'],
+        needs: ['admin'],
       },
       {
         id: 'appeals',
@@ -540,7 +552,7 @@ function Overview({ data, openFraud, onOpen, can }: { data: AdminOverviewData; o
         label: 'Advertisers to check',
         value: k.advertisersPending,
         hint: 'Waiting for verification',
-        needs: ['moderation'],
+        needs: ['admin'],
       },
       {
         id: 'support',
@@ -586,7 +598,7 @@ function Overview({ data, openFraud, onOpen, can }: { data: AdminOverviewData; o
     }>
   ).filter((q) => can(q.needs));
   const revenue = k.totalUnlockedRevenueNaira;
-  const creatorPct = revenue > 0 ? (k.creatorEarningsNaira / revenue) * 100 : 0;
+  const creatorPct = revenue > 0 ? Math.min(100, (k.creatorEarningsNaira / revenue) * 100) : k.creatorEarningsNaira > 0 ? 100 : 0;
 
   return (
     <div className="space-y-10">
@@ -643,6 +655,11 @@ function Overview({ data, openFraud, onOpen, can }: { data: AdminOverviewData; o
                     <dd className="mt-0.5 font-semibold text-ink">{naira(k.platformCommissionNaira)}</dd>
                   </div>
                 </dl>
+                {(k.bonusReadsCostNaira ?? 0) > 0 && (
+                  <p className="mt-3 text-xs text-ink-3">
+                    Creators’ total includes {naira(k.bonusReadsCostNaira)} MMS PLUS paid for reads made with bonus credits; the platform figure is after that cost.
+                  </p>
+                )}
               </Card>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <Stat label="Credits sold" value={k.totalCreditsPurchased.toLocaleString('en-NG')} hint="Bought by readers" />

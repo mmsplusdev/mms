@@ -11,6 +11,7 @@ import { Button, buttonClass, EmptyState, Page, Spinner } from './components/ui.
 import { api } from './lib/api.ts';
 import { getCategoryTheme } from './lib/categoryTheme.ts';
 import { isPublisherRole, SessionProvider, useSession } from './lib/session.tsx';
+import { CREATOR_SHARE_PCT } from './lib/walletEngine.ts';
 import { ToastProvider } from './components/Toast.tsx';
 import { OFFICIAL_DOMAIN } from './lib/walletEngine.ts';
 import { AboutPage } from './pages/AboutPage.tsx';
@@ -294,7 +295,7 @@ function Footer() {
           </Link>
           <p className="mt-5 max-w-sm text-[14px] leading-relaxed">
             MMS PLUS Newspapers is a pay-and-read-per-click home for journalism, research, opinion and investigative reporting across Nigeria and Africa. Writers earn
-            80% of every verified read.
+            {CREATOR_SHARE_PCT}% of every verified read.
           </p>
           <Link to="/about" className="mt-4 inline-flex items-center gap-1.5 text-[13.5px] font-medium text-gold-light hover:text-paper transition-colors">
             About MMS PLUS Newspapers <span aria-hidden="true">→</span>
@@ -335,7 +336,7 @@ function Footer() {
               Write for MMS PLUS
             </button>
           )}
-          <span className="text-[14px]">Keep 80% of every paid read</span>
+          <span className="text-[14px]">Keep {CREATOR_SHARE_PCT}% of every paid read</span>
           <span className="text-[14px]">Payouts every {settings?.withdrawalDay ?? 'Thursday'}</span>
           <Link to="/ads" className={linkClass}>
             Advertise on MMS PLUS

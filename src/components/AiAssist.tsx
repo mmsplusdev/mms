@@ -77,6 +77,7 @@ const UPGRADE_COPY: Record<UpgradeAudience, { intro: string; perks: string[]; wi
       'Headline, subtitle and summary ideas from your story',
       'Improve, correct, shorten, expand or continue any passage',
       'A full review of your draft, with line edits you can apply',
+      'Cover pictures made with AI from your headline',
     ],
     without: 'Without Premium, your story still gets a full review by our human editors.',
     stays: 'this draft stays open',

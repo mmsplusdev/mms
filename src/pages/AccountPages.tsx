@@ -479,9 +479,11 @@ export function ForgotPasswordPage() {
 }
 
 export function ResetPasswordPage() {
-  useDocumentTitle('Choose a new password');
   const [params] = useSearchParams();
   const token = params.get('token') ?? '';
+  // A new editor arrives here from their welcome email to choose their first password.
+  const welcomeEditor = params.get('welcome') === 'editor';
+  useDocumentTitle(welcomeEditor ? 'Choose your password' : 'Choose a new password');
   const { openAuth, applySession } = useSession();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -506,17 +508,19 @@ export function ResetPasswordPage() {
           <span className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-positive-soft text-positive">
             <CheckCircle2 className="w-7 h-7" aria-hidden="true" />
           </span>
-          <h1 className="mt-5 text-[28px] font-medium text-ink">Password updated</h1>
-          <p className="mt-2 text-[15px] leading-relaxed text-ink-2">{msg.text}</p>
+          <h1 className="mt-5 text-[28px] font-medium text-ink">{welcomeEditor ? 'You’re all set' : 'Password updated'}</h1>
+          <p className="mt-2 text-[15px] leading-relaxed text-ink-2">{welcomeEditor ? 'Sign in with your email and new password. The editorial desk opens straight away.' : msg.text}</p>
           <Button size="lg" className="mt-7 w-full" onClick={() => openAuth('login')}>
             Sign in
           </Button>
         </div>
       ) : (
         <>
-          <div className="eyebrow text-brass-ink">Account recovery</div>
-          <h1 className="mt-2 text-[30px] leading-tight font-medium text-ink">Choose a new password</h1>
-          <p className="mt-2 text-[15px] leading-relaxed text-ink-2">Pick something you haven't used here before. You'll be signed out of other devices.</p>
+          <div className="eyebrow text-brass-ink">{welcomeEditor ? 'Welcome to the editorial team' : 'Account recovery'}</div>
+          <h1 className="mt-2 text-[30px] leading-tight font-medium text-ink">{welcomeEditor ? 'Choose your password' : 'Choose a new password'}</h1>
+          <p className="mt-2 text-[15px] leading-relaxed text-ink-2">
+            {welcomeEditor ? 'Then sign in to open the editorial desk, where submitted stories wait for you.' : "Pick something you haven't used here before. You'll be signed out of other devices."}
+          </p>
           <form onSubmit={submit} className="mt-7 space-y-5">
             <Field label="New password" hint="At least 8 characters.">
               {(id) => <Input id={id} type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />}

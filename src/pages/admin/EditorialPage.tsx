@@ -1,15 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, Mail, Phone, ShieldCheck, Sparkles, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, Mail, PencilLine, Phone, ShieldCheck, Sparkles, XCircle } from 'lucide-react';
+import { MarkdownEditor } from '../../components/MarkdownEditor.tsx';
 import { VerifiedBadge } from '../../components/VerifiedBadge.tsx';
 import { CategoryLabel } from '../../components/ArticleCard.tsx';
-import { Alert, Badge, Button, buttonClass, Card, EmptyState, errorMessage, Page, Spinner, statusTone } from '../../components/ui.tsx';
+import { Alert, Badge, Button, buttonClass, Card, EmptyState, errorMessage, Field, Input, Modal, Page, Select, Spinner, statusTone, Textarea } from '../../components/ui.tsx';
 import { api } from '../../lib/api.ts';
 import { getCategoryTheme } from '../../lib/categoryTheme.ts';
 import { ARTICLE_STATUS_LABEL, dateTime, timeAgo } from '../../lib/format.ts';
 import { useSession } from '../../lib/session.tsx';
 import { useDocumentTitle } from '../../lib/useDocumentTitle.ts';
-import { CONTENT_TYPES, STORY_FORMATS, SUBMISSION_DECLARATIONS, type AdminArticleRow, type AiAssessment, type ArticleStatus, type QualityCheck } from '../../types/mms.ts';
+import {
+  ARTICLE_CATEGORIES,
+  CONTENT_TYPES,
+  STORY_FORMATS,
+  SUBMISSION_DECLARATIONS,
+  type AdminArticleRow,
+  type AiAssessment,
+  type ArticleCategory,
+  type ArticleStatus,
+  type EditableStory,
+  type QualityCheck,
+} from '../../types/mms.ts';
 import { NoteDialog, useAdminAction, type NoteRequest } from './shared.tsx';
 
 /** The editorial process, in the order a story moves through it. */
@@ -168,6 +180,7 @@ function SubmissionView({
   act: (fn: () => Promise<unknown>, done: string, to?: ArticleStatus) => Promise<void>;
   askNote: (r: NoteRequest) => void;
 }) {
+  const [editing, setEditing] = useState(false);
   const format = STORY_FORMATS.find((f) => f.id === a.storyFormat)?.label ?? 'Not given';
   const type = CONTENT_TYPES.find((t) => t.id === a.contentType)?.label ?? a.contentType;
   const revision = () =>
@@ -242,11 +255,27 @@ function SubmissionView({
               Reject
             </Button>
           )}
+          {['pending_review', 'in_review', 'approved', 'rejected', 'published'].includes(a.status) && (
+            <Button variant="secondary" onClick={() => setEditing(true)}>
+              <PencilLine className="w-4 h-4" /> Edit story
+            </Button>
+          )}
           <Link to={`/articles/${a.slug}`} target="_blank" rel="noopener" className={buttonClass('ghost')}>
             Read the full story <ExternalLink className="w-3.5 h-3.5" />
           </Link>
         </div>
       </Card>
+      {editing && (
+        <StoryEditDialog
+          key={`edit-${a.id}`}
+          article={a}
+          onClose={() => setEditing(false)}
+          onSaved={(changed) => {
+            setEditing(false);
+            void act(async () => undefined, changed.length ? `Saved your edits (${changed.join(', ')}). They are in the audit log.` : 'No changes to save.');
+          }}
+        />
+      )}
 
       <QualityPanel q={a.qualityCheck} />
       {a.authorPremium && <AiAssessmentPanel key={a.id} articleId={a.id} initial={a.aiAssessment} />}
@@ -422,6 +451,88 @@ function AiAssessmentPanel({ articleId, initial }: { articleId: string; initial:
         </div>
       )}
     </Card>
+  );
+}
+
+/**
+ * The editor's pen: headline, subtitle, summary, section and the story text. The first paragraph
+ * stays the free part for readers. For a live story, the changes show straight away.
+ */
+function StoryEditDialog({ article, onClose, onSaved }: { article: AdminArticleRow; onClose: () => void; onSaved: (changed: string[]) => void }) {
+  const [story, setStory] = useState<EditableStory | null>(null);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api.admin
+      .storyContent(article.id)
+      .then((r) => setStory(r.story))
+      .catch((err) => setError(errorMessage(err)));
+  }, [article.id]);
+  const set = <K extends keyof EditableStory>(k: K, v: EditableStory[K]) => setStory((s) => (s ? { ...s, [k]: v } : s));
+  const save = async () => {
+    if (!story) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await api.admin.editStory(article.id, { ...story, note });
+      onSaved(r.changed);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Edit “${article.title}”`}
+      width="max-w-3xl"
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-ink-3">{article.status === 'published' ? 'This story is live: readers see your changes straight away.' : 'The writer sees your changes in their studio.'}</span>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button onClick={save} loading={saving} disabled={!story}>
+              Save changes
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      {!story ? (
+        error ? <Alert tone="error">{error}</Alert> : <Spinner />
+      ) : (
+        <div className="space-y-4">
+          <Field label="Headline">{(id) => <Textarea id={id} rows={2} value={story.title} onChange={(e) => set('title', e.target.value.replace(/\n/g, ' '))} className="font-serif text-[18px]" />}</Field>
+          <Field label="Subtitle">{(id) => <Textarea id={id} rows={2} value={story.subtitle} onChange={(e) => set('subtitle', e.target.value.replace(/\n/g, ' '))} />}</Field>
+          <Field label="Section">
+            {(id) => (
+              <Select id={id} value={story.category} onChange={(e) => set('category', e.target.value as ArticleCategory)}>
+                {ARTICLE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Story" hint="The first paragraph is free for every reader; the rest is for readers who unlock the story.">
+            {(id) => <MarkdownEditor id={id} value={story.fullContent} onChange={(v) => set('fullContent', v)} rows={16} allowImages={false} />}
+          </Field>
+          <Field label="Summary for the editors" hint="The writer’s 100 to 200 word summary.">
+            {(id) => <Textarea id={id} rows={4} value={story.summary} onChange={(e) => set('summary', e.target.value)} />}
+          </Field>
+          <Field label="Note for the audit log (optional)" hint="What you changed and why. Only staff see it.">
+            {(id) => <Input id={id} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="For example: tightened the opening, fixed the port names." />}
+          </Field>
+          {error && <Alert tone="error">{error}</Alert>}
+        </div>
+      )}
+    </Modal>
   );
 }
 

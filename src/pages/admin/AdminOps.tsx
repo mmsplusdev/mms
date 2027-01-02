@@ -366,7 +366,8 @@ function TicketDialog({ id, onClose, onReplied }: { id: string | null; onClose: 
 export function CampaignReviewTab({ kind, onChange }: { kind: CampaignKind; onChange: () => void }) {
   const list = useList<Campaign>((s) => api.admin.campaigns(kind, s === 'all' ? undefined : s).then((r) => r.campaigns), 'under_review');
   const { user } = useSession();
-  const canModerate = user?.permissions.some((p) => p === 'admin' || p === 'moderation') ?? false;
+  // Approving promotions and ads is for super admins; finance sees the queue for billing.
+  const canModerate = user?.permissions.includes('admin') ?? false;
   const { run, busyId, feedback } = useAdminAction(async () => {
     await list.reload();
     onChange();
